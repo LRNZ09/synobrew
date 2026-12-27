@@ -356,12 +356,22 @@ SH
 
 @test "persist_shellenv makes HOMEBREW_TEMP sticky + not world-writable (brew doctor clean)" {
   _full_sandbox_env
+  umask 000                        # as on DSM
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   [ -d "$SB_HOME/tmp" ]
   local perms; perms="$(stat -c '%A' "$SB_HOME/tmp" 2>/dev/null || stat -f '%Sp' "$SB_HOME/tmp")"
   [[ "$perms" == *t ]]              # sticky bit set (e.g. drwxr-xr-t)
+  [ "${perms:5:1}" != "w" ]        # group-write bit off
   [ "${perms:8:1}" != "w" ]        # other-write bit off (not world-writable)
+}
+
+@test "persist_shellenv keeps a private ~/tmp private" {
+  _full_sandbox_env
+  mkdir -m 700 "$SB_HOME/tmp"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [[ "$(ls -ld "$SB_HOME/tmp")" == drwx-----T* ]]
 }
 
 @test "persist_shellenv sets HOMEBREW_NO_SANDBOX_LINUX (DSM cannot rootless-sandbox)" {
