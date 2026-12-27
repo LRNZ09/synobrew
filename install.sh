@@ -301,32 +301,26 @@ _write_block() {
   # by `# synobrew start` / `# synobrew end`. Replaces the block where it stands, so a
   # line that needs brew (`exec fish`) stays below it. Without a block, appends one.
   # An entry of an older version (a bare `# synobrew` and the one line of ours below it)
-  # counts as the block.
+  # counts as the block. Every other line stays, also one that equals ours.
   local rc="$1"; shift
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
-  local want="${rc}.synobrew.want.$$" tmp="${rc}.synobrew.tmp.$$"
-  printf '%s\n' "$@" > "$want"
+  local tmp="${rc}.synobrew.tmp.$$"
   [ -e "$rc" ] || : > "$rc"
-  # Keep the user's lines; drop our managed block, the entries of older versions, and
-  # any stray line identical to one we're about to (re)write.
   BLOCK="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" awk '
     function place()     { if (!placed++) print ENVIRON["BLOCK"] }
-    NR==FNR              { want[$0] = 1; next }
     /^# synobrew start$/ { insb = 1; next }
     /^# synobrew end$/   { insb = 0; place(); next }
     insb                 { next }
-    /^# synobrew$/       { old = FNR + 1; next }
+    /^# synobrew$/       { old = NR + 1; next }
     # An old entry counts only as old versions wrote it. When the user edited it, it stays.
-    FNR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
+    NR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
       /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { place(); next }
-    FNR == old           { print "# synobrew" }   # a comment of the user, not our marker
-    ($0 in want)         { next }
+    NR == old            { print "# synobrew" }   # a comment of the user, not our marker
     { print }
     END                  { place() }
-  ' "$want" "$rc" > "$tmp"
+  ' "$rc" > "$tmp"
   mv -- "$tmp" "$rc"
-  rm -f "$want"
   log "wrote # synobrew block to $rc"
 }
 

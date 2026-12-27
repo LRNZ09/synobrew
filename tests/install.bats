@@ -449,6 +449,16 @@ SH
   sed '1,/^# synobrew end$/d' "$SB_HOME/.profile" | cmp "$SANDBOX/mine" -
 }
 
+@test "persist_shellenv keeps a brew line that the user added" {
+  _full_sandbox_env
+  # Homebrew's installer tells people to add this line themselves.
+  printf '%s\nexec fish\n' "eval \"\$($SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv)\"" > "$SB_HOME/.profile"
+  cp "$SB_HOME/.profile" "$SANDBOX/before"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  head -n 2 "$SB_HOME/.profile" | cmp "$SANDBOX/before" -
+}
+
 @test "persist_shellenv also configures fish when it is the interactive shell (not \$SHELL)" {
   _full_sandbox_env
   export SHELL="/bin/sh"        # DSM login shell...
