@@ -380,6 +380,13 @@ persist_shellenv() {
   # others away. On DSM a new dir then gets 1755, matching Homebrew's own
   # `install -d -m 1755` advice. A ~/tmp that the user made private stays private.
   run chmod go-w,+t "$SB_HOME/tmp"
+  # Versions before the conf.d drop-in wrote to config.fish, which fish reads last. Look at the
+  # line below the marker too: the user can write the same comment above a line of their own.
+  if awk '/^# synobrew$/ { old = NR + 1 }
+          NR == old && /^(\/.*brew shellenv fish|set -gx HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)) / { found = 1 }
+          END { exit !found }' "$SB_HOME/.config/fish/config.fish" 2>/dev/null; then
+    warn "$SB_HOME/.config/fish/config.fish has '# synobrew' entries of an older version, and they override the new ones. Delete each marker and the line below it."
+  fi
   local sh rc written="" failed=""
   for sh in "${shells[@]}"; do
     rc="$(sb_rc_file "$sh" "$SB_HOME")"

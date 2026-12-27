@@ -619,14 +619,32 @@ SH
   grep -q "set -gx HOMEBREW_GIT_PATH \"$SANDBOX/git-stub\"" "$SB_HOME/.config/fish/conf.d/synobrew.fish"
 }
 
+@test "persist_shellenv warns about old entries in config.fish and does not touch the file" {
+  _full_sandbox_env
+  export SB_PREFIX_STORE="$SB_PREFIX_MOUNT"; mkdir -p "$SB_PREFIX_MOUNT" "$SB_HOME/.config/fish"
+  local line
+  for line in "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv fish | source" 'set -gx HOMEBREW_TEMP "/old"'; do
+    printf '\n# synobrew\n%s\n' "$line" > "$SB_HOME/.config/fish/config.fish"
+    cp "$SB_HOME/.config/fish/config.fish" "$SANDBOX/before"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"config.fish has '# synobrew' entries"* ]]
+    cmp "$SANDBOX/before" "$SB_HOME/.config/fish/config.fish"
+  done
+}
+
 @test "persist_shellenv detects fish from an existing ~/.config/fish dir" {
   _full_sandbox_env
   export SHELL="/bin/sh"
   export SB_PARENT_COMM="sh"        # parent is not fish...
   mkdir -p "$SB_HOME/.config/fish"  # ...but a fish config dir already exists
+  # lines of the user: the override from the README, another variable, and one without a marker
+  printf '# synobrew\n%s\n' 'set -e HOMEBREW_NO_SANDBOX_LINUX' 'set -gx HOMEBREW_NO_ANALYTICS 1' > "$SB_HOME/.config/fish/config.fish"
+  echo 'set -gx HOMEBREW_TEMP "/big"' >> "$SB_HOME/.config/fish/config.fish"
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   grep -q 'shellenv fish | source' "$SB_HOME/.config/fish/conf.d/synobrew.fish"
+  [[ "$output" != *"older version"* ]]   # no old entries there, so no warning
 }
 
 @test "verify_and_summary prints DSM expected-warnings guidance, not a raw brew doctor wall" {
