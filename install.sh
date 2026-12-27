@@ -302,12 +302,12 @@ _write_block() {
   # line that needs brew (`exec fish`) stays below it. Without a block, appends one.
   # An entry of an older version (a bare `# synobrew` and the one line of ours below it)
   # counts as the block. Every other line stays, also one that equals ours. A marker that
-  # marks nothing goes.
+  # marks nothing goes. Returns 1 when it cannot write, and then the file keeps its content.
   local rc="$1"; shift
   log "lines for $rc:"; printf '  %s\n' "$@" >&2
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
-  [ -e "$rc" ] || : > "$rc"
+  [ -e "$rc" ] || touch "$rc"   # not ": >", which ends the script when sh runs it
   # Write a copy, then rename it: after a full disk or a lost connection, the old file is
   # still complete. A rename is one step only inside one file system, so the copy stands
   # next to the real file.
@@ -333,7 +333,7 @@ _write_block() {
       }
     ' "$file" | cat > "$tmp" &&   # cat reports a full disk, BusyBox awk does not
     mv -f "$tmp" "$file"
-  } || { rm -f "$tmp"; die "cannot write: $rc (not changed). Add the printed lines by hand."; }
+  } || { rm -f "$tmp"; return 1; }
   log "wrote # synobrew block to $rc"
 }
 
@@ -379,7 +379,7 @@ persist_shellenv() {
   # the ambient umask — world-writable on DSM — so set it explicitly. 1755 = sticky
   # + owner-only writable, matching Homebrew's own `install -d -m 1755` advice.
   run chmod 1755 "$SB_HOME/tmp"
-  local sh rc written=""
+  local sh rc written="" failed=""
   for sh in "${shells[@]}"; do
     rc="$(sb_rc_file "$sh" "$SB_HOME")"
     # Build the managed block. HOMEBREW_TEMP keeps Homebrew's large temp writes off
@@ -391,9 +391,9 @@ persist_shellenv() {
     if $set_git_path; then
       block+=("$(sb_env_line "$sh" HOMEBREW_GIT_PATH "$git_path")")
     fi
-    _write_block "$rc" "${block[@]}"
-    written="$written $rc"
+    if _write_block "$rc" "${block[@]}"; then written="$written $rc"; else failed="$failed $rc"; fi
   done
+  [ -z "$failed" ] || die "cannot write:${failed} (not changed). Add the printed lines by hand."
   log "shell env persisted in:${written} (open a new shell or source it)."
   log "configured shell(s): ${shells[*]} — if you use a different shell, add the printed lines to its rc."
 }

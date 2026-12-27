@@ -560,6 +560,31 @@ SH
   cmp "$SANDBOX/before" "$SB_HOME/.profile"
 }
 
+@test "persist_shellenv names each rc file that it cannot create, also when sh runs the script" {
+  _full_sandbox_env
+  export SHELL=/bin/sh SB_PARENT_COMM=fish
+  local fish="$SB_HOME/.config/fish/conf.d/synobrew.fish"
+  ln -s no-such-folder/profile "$SB_HOME/.profile"
+  mkdir -p "$SB_HOME/.config/fish"; touch "$SB_HOME/.config/fish/conf.d"    # a file, not a folder
+  run bash --posix "$SB_ROOT/install.sh" --yes      # as "sh install.sh" does where sh is bash
+  [ "$status" -eq 1 ]
+  [ "${lines[${#lines[@]}-1]}" = "synobrew: ERROR: cannot write: $SB_HOME/.profile $fish (not changed). Add the printed lines by hand." ]
+  [[ "$output" == *"lines for $SB_HOME/.profile:"*"lines for $fish:"* ]]
+}
+
+@test "persist_shellenv does not change a read-only rc file, and still writes the others" {
+  [ "$(id -u)" -ne 0 ] || skip "root can write to a read-only file"
+  _full_sandbox_env
+  export SHELL=/bin/sh SB_PARENT_COMM=fish
+  echo 'export USER_THING=1' > "$SB_HOME/.profile"; chmod 400 "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot write: $SB_HOME/.profile (not changed)"* ]]
+  [ "$(cat "$SB_HOME/.profile")" = 'export USER_THING=1' ]
+  [ "$(ls -A "$SB_HOME" | grep -c 'synobrew\.tmp')" -eq 0 ]    # no temporary copy left
+  grep -q 'shellenv fish' "$SB_HOME/.config/fish/conf.d/synobrew.fish"
+}
+
 @test "persist_shellenv prints the lines of the block, and a dry run writes nothing" {
   _full_sandbox_env
   run bash "$SB_ROOT/install.sh" --dry-run --yes
