@@ -229,7 +229,7 @@ migrate_prefix() {
   # the old prefix aside; it stays HIDDEN beneath the bind mount restore.sh adds.
   if [ -d "${mnt}/.linuxbrew" ]; then
     run mv "${mnt}/.linuxbrew" "${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}"
-    log "old prefix moved to ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH} (then reboot or re-run restore.sh)."
+    log "old prefix moved to ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH} (then reboot or re-run install.sh)."
   fi
 }
 

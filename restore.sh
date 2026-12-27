@@ -4,19 +4,17 @@
 # shims. The DSM boot task does NOT run this script: reboot persistence is a
 # self-contained inline `mount` command in the Task Scheduler entry (root-only
 # config), so no user-owned file is executed as root at boot. Config comes from
-# the SB_* env install.sh passes through sudo (production defaults below).
+# the SB_* env install.sh passes through sudo. The store and the owner have no
+# default: with those of root, an empty store would hide a working Homebrew.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/lib/common.sh"
 
-DRY_RUN=false
-[ "${1:-}" = "--dry-run" ] && DRY_RUN=true
-
 SB_PREFIX_MOUNT="${SB_PREFIX_MOUNT:-/home/linuxbrew}"
-SB_PREFIX_STORE="${SB_PREFIX_STORE:-${HOME:-/root}/.tools/synobrew/prefix}"
-SB_OWNER="${SB_OWNER:-root:root}"
+SB_PREFIX_STORE="${SB_PREFIX_STORE:?not set. Run install.sh, which passes it}"
+SB_OWNER="${SB_OWNER:?not set. Run install.sh, which passes it}"
 SB_LDD="${SB_LDD:-/usr/bin/ldd}"
 SB_OSRELEASE="${SB_OSRELEASE:-/etc/os-release}"
 SB_LIBC="${SB_LIBC:-/usr/lib/libc.so.6}"
@@ -24,7 +22,13 @@ SB_DSM_VERSION_FILE="${SB_DSM_VERSION_FILE:-/etc.defaults/VERSION}"
 SB_MOUNT="${SB_MOUNT:-mount}"
 
 log() { printf 'synobrew(restore): %s\n' "$*" >&2; }
+die() { log "ERROR: $*"; exit 1; }
 run() { if $DRY_RUN; then printf '[dry-run] %s\n' "$*" >&2; else "$@"; fi; }
+
+DRY_RUN=false
+for arg in "$@"; do
+  case "$arg" in --dry-run) DRY_RUN=true ;; *) die "unknown argument: $arg" ;; esac
+done
 
 ensure_mount() {
   run mkdir -p "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"

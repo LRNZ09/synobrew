@@ -306,6 +306,7 @@ SH
   [ -x "$SB_PREFIX_STORE/.linuxbrew/bin/brew" ]
   grep -q payload "$SB_PREFIX_STORE/.linuxbrew/marker.txt"
   compgen -G "$SB_PREFIX_MOUNT/.linuxbrew.synobrew-old-*" > /dev/null
+  [[ "$output" == *"re-run install.sh"* ]]   # not restore.sh, which does not run by hand
 }
 
 @test "migrate refuses to clobber a non-empty target store" {

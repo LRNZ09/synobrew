@@ -102,3 +102,26 @@ teardown() { rm -rf "$SANDBOX"; }
   [ "$(compgen -G "${SB_OSRELEASE}.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
   grep -q 'synobrew os-release shim' "$SB_OSRELEASE"        # shim written
 }
+
+@test "restore.sh stops without the values from install.sh and mounts nothing" {
+  # By hand with sudo, HOME is the home of root. An empty store there would hide a working Homebrew.
+  local v
+  for v in SB_PREFIX_STORE SB_OWNER; do
+    HOME="$SANDBOX/root" run env -u "$v" bash "$SB_ROOT/restore.sh"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"$v"*"install.sh"* ]]
+    [ ! -e "$SANDBOX/mount.log" ]
+    [ ! -e "$SB_LDD" ]
+  done
+}
+
+@test "restore.sh stops at an option that it does not know" {
+  local args
+  for args in --help '--verbose --dry-run' '--dry-run --verbose'; do
+    run bash "$SB_ROOT/restore.sh" $args
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unknown argument"* ]]
+    [ ! -e "$SANDBOX/mount.log" ]
+    [ ! -e "$SB_LDD" ]
+  done
+}
