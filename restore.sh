@@ -50,9 +50,17 @@ ensure_mount() {
   run chown "$SB_OWNER" "$SB_PREFIX_STORE"
 }
 
+# The words "system file", "shim", "original" and "backup" are defined in GLOSSARY.md.
+is_shim() { grep -qs '^# synobrew .* shim' "$1"; }
+
 write_shim() {
   # $1 system file, $2 mode, the content on stdin. The rename replaces a symlink and does not
   # write to its target, and a write that fails leaves the old file complete.
+  if ! is_shim "$1" && { [ -e "$1" ] || [ -L "$1" ]; }; then
+    local bak; bak="$(sb_bak_name "$1" "$(date +%s)")"
+    run cp -a "$1" "$bak" || die "cannot back up $1 (not changed)."
+    $DRY_RUN || log "backed up $1 -> $bak"
+  fi
   if $DRY_RUN; then printf '[dry-run] write shim -> %s\n' "$1" >&2; return; fi
   local tmp="$1.synobrew.tmp.$$"
   if ! { cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"; }; then
@@ -63,12 +71,11 @@ write_shim() {
 
 ensure_ldd() {
   if [ -x "$SB_LDD" ]; then
-    if "$SB_LDD" --version 2>/dev/null | grep -q 'synobrew'; then
-      log "ldd shim already present: $SB_LDD"; return
-    fi
-    # No pipe here: grep -q closes it at the first match, and with pipefail the check then fails.
+    if is_shim "$SB_LDD"; then log "ldd shim already present: $SB_LDD"; return; fi
+    # An original that prints a version is all that Homebrew needs. No pipe here: grep -q
+    # closes it at the first match, and with pipefail the check then fails.
     if [[ "$("$SB_LDD" --version 2>/dev/null)" =~ [0-9]+\.[0-9]+ ]]; then
-      log "keeping existing non-synobrew ldd: $SB_LDD"; return
+      log "keeping the original ldd: $SB_LDD"; return
     fi
   fi
   write_shim "$SB_LDD" 755 <<EOF
@@ -81,21 +88,7 @@ EOF
 }
 
 ensure_osrelease() {
-  # Already our shim (marker present)? no-op — spec §5 "no-op when already correct".
-  if [ -e "$SB_OSRELEASE" ] && grep -q 'synobrew os-release shim' "$SB_OSRELEASE" 2>/dev/null; then
-    log "os-release shim already present: $SB_OSRELEASE"; return
-  fi
-  # A foreign (non-synobrew) os-release we have not backed up yet -> preserve it
-  # once. A prior .bak means install.sh's backup_if_present or an earlier boot
-  # already saved the original, so we don't accumulate a backup every reboot.
-  if ! $DRY_RUN && [ -e "$SB_OSRELEASE" ]; then
-    local had_bak=false b
-    for b in "$SB_OSRELEASE".synobrew.bak-*; do [ -e "$b" ] && { had_bak=true; break; }; done
-    if ! $had_bak; then
-      cp -a "$SB_OSRELEASE" "${SB_OSRELEASE}.synobrew.bak-$(date +%s)" 2>/dev/null || true
-      log "backed up existing os-release before overwriting: $SB_OSRELEASE"
-    fi
-  fi
+  if is_shim "$SB_OSRELEASE"; then log "os-release shim already present: $SB_OSRELEASE"; return; fi
   local pv
   # shellcheck source=/dev/null
   pv="$( . "$SB_DSM_VERSION_FILE" 2>/dev/null; echo "${productversion:-7}" )"

@@ -265,22 +265,18 @@ SH
   [[ "$output" != *"done."* ]]                       # never reports success
 }
 
-@test "apply_shims backs up a pre-existing non-synobrew ldd/os-release exactly once" {
+@test "install.sh leaves the two system files to restore.sh, which backs up an original once" {
   _full_sandbox_env
-  printf 'REAL-OSRELEASE-SENTINEL\n' > "$SB_OSRELEASE"
-  printf '#!/bin/sh\necho "ldd (GNU libc) 2.31"\n' > "$SB_LDD"; chmod +x "$SB_LDD"
-  run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 0 ]
-  osbak=$(compgen -G "$SB_OSRELEASE.synobrew.bak-*") || true
-  [ -n "$osbak" ]                                                       # a backup was made
-  [ "$(compgen -G "$SB_OSRELEASE.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
-  grep -q REAL-OSRELEASE-SENTINEL "$osbak"                              # it holds the ORIGINAL content
-  lddbak=$(compgen -G "$SB_LDD.synobrew.bak-*") || true
-  [ -n "$lddbak" ]; grep -q 'GNU libc' "$lddbak"
-  # second run: the files are now synobrew's own -> no additional backup piles up
-  run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 0 ]
-  [ "$(compgen -G "$SB_OSRELEASE.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
+  echo ORIGINAL > "$SB_OSRELEASE"
+  printf '#!/bin/sh\necho "ldd (GNU libc) 2.31"\n' > "$SB_LDD"; chmod +x "$SB_LDD"; cp "$SB_LDD" "$SANDBOX/ldd.before"
+  local i
+  for i in 1 2; do
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SB_OSRELEASE".synobrew.bak-*)" = ORIGINAL ]   # one backup, also after the second run
+  done
+  cmp "$SANDBOX/ldd.before" "$SB_LDD"                          # it prints a version, thus it stays
+  [ -z "$(compgen -G "$SB_LDD.synobrew.bak-*")" ]            # and needs no backup
 }
 
 @test "shellenv is idempotent across two runs" {

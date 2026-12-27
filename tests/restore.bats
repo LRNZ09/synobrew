@@ -80,7 +80,7 @@ teardown() { rm -rf "$SANDBOX"; }
   [[ "$output" == *"ldd shim already present"* ]]
 }
 
-@test "restore.sh keeps a pre-existing non-synobrew ldd (does not clobber a real ldd)" {
+@test "restore.sh keeps an original ldd that prints a version, and makes no backup" {
   # A real ldd prints more lines below its version. Enough of them fill the pipe, so a
   # check that stops reading at the first match fails on each run, not only on some.
   printf '#!/bin/sh\necho "ldd (Ubuntu GLIBC 2.31-0ubuntu9) 2.31"\nexec seq 100000\n' > "$SB_LDD"
@@ -88,19 +88,33 @@ teardown() { rm -rf "$SANDBOX"; }
   local before; before="$(cksum < "$SB_LDD")"
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"keeping existing non-synobrew ldd"* ]]
+  [[ "$output" == *"keeping the original ldd"* ]]
   ! grep -q 'synobrew shim' "$SB_LDD"            # not overwritten with our shim
   [ "$(cksum < "$SB_LDD")" = "$before" ]         # byte-for-byte unchanged
+  [ -z "$(compgen -G "$SB_LDD.synobrew.bak-*")" ]
 }
 
-@test "restore.sh backs up a foreign os-release only once (no per-boot accumulation)" {
-  printf 'FOREIGN\n' > "$SB_OSRELEASE"
-  printf 'FOREIGN\n' > "${SB_OSRELEASE}.synobrew.bak-100"   # a pre-existing (old-epoch) backup
+@test "restore.sh backs up each original that it replaces, also a second one" {
+  # An earlier original already has a backup. Then a DSM update puts new files there.
+  local f
+  for f in "$SB_LDD" "$SB_OSRELEASE"; do echo FIRST > "$f.synobrew.bak-100"; echo SECOND > "$f"; done
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]
-  # the had_bak guard must see the old backup and NOT create a second one
-  [ "$(compgen -G "${SB_OSRELEASE}.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
-  grep -q 'synobrew os-release shim' "$SB_OSRELEASE"        # shim written
+  for f in "$SB_LDD" "$SB_OSRELEASE"; do
+    grep -q '^# synobrew .* shim' "$f"
+    [ "$(cat "$f".synobrew.bak-*)" = "$(printf 'FIRST\nSECOND')" ]
+  done
+  run bash "$SB_ROOT/restore.sh"                                # no backup of a shim
+  [ "$(ls "$SANDBOX" | grep -c 'synobrew\.bak-')" -eq 4 ]
+}
+
+@test "restore.sh stops when a backup fails, and the original stays" {
+  echo ORIGINAL > "$SB_OSRELEASE"
+  mkdir "$SANDBOX/bin"; printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/cp"; chmod +x "$SANDBOX/bin/cp"
+  PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/restore.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot back up"* ]]
+  [ "$(cat "$SB_OSRELEASE")" = ORIGINAL ]
 }
 
 @test "restore.sh stops without the values from install.sh and mounts nothing" {
@@ -134,6 +148,7 @@ teardown() { rm -rf "$SANDBOX"; }
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$SANDBOX/lib-os-release")" = ORIGINAL ]
+  [ "$(cat "$SB_OSRELEASE".synobrew.bak-*)" = ORIGINAL ]
   cmp "$SANDBOX/multi.before" "$SANDBOX/multi"
   [ ! -L "$SB_OSRELEASE" ]; grep -q 'synobrew os-release shim' "$SB_OSRELEASE"
   [ ! -L "$SB_LDD" ]; grep -q 'synobrew ldd shim' "$SB_LDD"
