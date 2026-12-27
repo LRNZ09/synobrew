@@ -51,7 +51,8 @@ ensure_ldd() {
     if "$SB_LDD" --version 2>/dev/null | grep -q 'synobrew'; then
       log "ldd shim already present: $SB_LDD"; return
     fi
-    if "$SB_LDD" --version 2>/dev/null | grep -Eq '[0-9]+\.[0-9]+'; then
+    # No pipe here: grep -q closes it at the first match, and with pipefail the check then fails.
+    if [[ "$("$SB_LDD" --version 2>/dev/null)" =~ [0-9]+\.[0-9]+ ]]; then
       log "keeping existing non-synobrew ldd: $SB_LDD"; return
     fi
   fi

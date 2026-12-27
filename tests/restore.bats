@@ -81,7 +81,9 @@ teardown() { rm -rf "$SANDBOX"; }
 }
 
 @test "restore.sh keeps a pre-existing non-synobrew ldd (does not clobber a real ldd)" {
-  printf '#!/bin/sh\necho "ldd (Ubuntu GLIBC 2.31-0ubuntu9) 2.31"\n' > "$SB_LDD"
+  # A real ldd prints more lines below its version. Enough of them fill the pipe, so a
+  # check that stops reading at the first match fails on each run, not only on some.
+  printf '#!/bin/sh\necho "ldd (Ubuntu GLIBC 2.31-0ubuntu9) 2.31"\nexec seq 100000\n' > "$SB_LDD"
   chmod +x "$SB_LDD"
   local before; before="$(cksum < "$SB_LDD")"
   run bash "$SB_ROOT/restore.sh"
