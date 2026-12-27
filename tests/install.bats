@@ -485,6 +485,16 @@ SH
   [ "$(tail -n 1 "$SB_HOME/.profile")" = 'export HOMEBREW_NO_ANALYTICS=1' ]
 }
 
+@test "persist_shellenv prints the lines of the block, and a dry run writes nothing" {
+  _full_sandbox_env
+  run bash "$SB_ROOT/install.sh" --dry-run --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\n'"  export HOMEBREW_TEMP=\"$SB_HOME/tmp\""$'\n'* ]]    # a line of its own
+  [ ! -e "$SB_HOME/.profile" ]
+  run bash "$SB_ROOT/install.sh" --yes
+  [[ "$output" == *$'\n'"  export HOMEBREW_TEMP=\"$SB_HOME/tmp\""$'\n'* ]]
+}
+
 @test "persist_shellenv also configures fish when it is the interactive shell (not \$SHELL)" {
   _full_sandbox_env
   export SHELL="/bin/sh"        # DSM login shell...

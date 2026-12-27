@@ -304,6 +304,7 @@ _write_block() {
   # counts as the block. Every other line stays, also one that equals ours. A marker that
   # marks nothing goes.
   local rc="$1"; shift
+  log "lines for $rc:"; printf '  %s\n' "$@" >&2
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
   local tmp="${rc}.synobrew.tmp.$$"
