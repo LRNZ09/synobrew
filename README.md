@@ -93,11 +93,16 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
 ```sh
 # 1. Homebrew's own uninstaller (as your user):
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
-# 2. Remove synobrew's shims (restore any *.synobrew.bak-* you want to keep first):
-sudo rm -f /usr/bin/ldd /etc/os-release
+# 2. Remove synobrew's shims. These lines delete a file only if synobrew wrote it:
+grep -qs synobrew /usr/bin/ldd && sudo rm /usr/bin/ldd
+grep -qs synobrew /etc/os-release && sudo rm /etc/os-release
+#    An original that synobrew replaced has a backup beside it, <path>.synobrew.bak-<epoch>.
+#    Move the newest one back with: sudo mv <backup> <path>
 # 3. Unmount and remove the mount point (only if empty / you created it):
 sudo umount /home/linuxbrew && sudo rmdir /home/linuxbrew 2>/dev/null || true
-# 4. Delete the Boot-up task in Task Scheduler, then remove the prefix store:
+# 4. Delete the Boot-up task in Task Scheduler. Homebrew's uninstaller can leave your data in
+#    the prefix store, for example a database in ~/.tools/synobrew/prefix/.linuxbrew/var.
+#    Copy what you need, then remove the store:
 rm -rf ~/.tools/synobrew
 # 5. Remove synobrew's shell env. For fish: rm ~/.config/fish/conf.d/synobrew.fish
 #    For POSIX shells: delete the block between `# synobrew start` and
