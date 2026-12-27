@@ -405,6 +405,50 @@ SH
   cmp "$SANDBOX/before" "$SB_HOME/.profile"
 }
 
+@test "persist_shellenv puts the block where the entries of an older version stood" {
+  _full_sandbox_env
+  # what those versions wrote for each line: an empty line, a bare marker, the line
+  printf '\n# synobrew\n%s\n' "eval \"\$($SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv)\"" \
+    'export HOMEBREW_TEMP="/old/tmp"' 'export HOMEBREW_GIT_PATH="/old/git"' > "$SB_HOME/.profile"
+  echo 'exec fish' >> "$SB_HOME/.profile"
+  export SHELL=/bin/sh SB_PARENT_COMM=fish
+  local fish="$SB_HOME/.config/fish/conf.d/synobrew.fish"; mkdir -p "$(dirname "$fish")"
+  printf '\n# synobrew\n%s\n' "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv fish | source" \
+    'set -gx HOMEBREW_TEMP "/old/tmp"' > "$fish"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$SB_HOME/.profile")" = 'exec fish' ]
+  [ "$(cat "$SB_HOME/.profile" "$fish" | grep -c '^# synobrew')" -eq 4 ]    # only start + end in each file
+  [ "$(cat "$SB_HOME/.profile" "$fish" | grep -c '/old/')" -eq 0 ]          # the old values go too
+}
+
+@test "persist_shellenv keeps the user's own line below a bare # synobrew comment" {
+  _full_sandbox_env
+  # Old entries that the user edited, the override from the README, and lines that look like markers.
+  local brew="$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
+  printf '# synobrew\n%s\n' "eval \"\$($brew shellenv)\" && exec fish" "#eval \"\$($brew shellenv)\"" \
+    'eval "$(brew shellenv)"' "#$brew shellenv fish | source" "$brew shellenv fish | source; exec fish" \
+    'export HOMEBREW_TEMP="/big"; umask 022' '#export HOMEBREW_TEMP="/big"' \
+    'export HOMEBREW_NO_ANALYTICS=1' 'unset HOMEBREW_NO_SANDBOX_LINUX' \
+    '# synobrew notes' '# synobrew start of my settings' '# synobrew end of my settings' > "$SB_HOME/.profile"
+  cp "$SB_HOME/.profile" "$SANDBOX/before"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  head -n 24 "$SB_HOME/.profile" | cmp "$SANDBOX/before" -
+}
+
+@test "persist_shellenv keeps the user's lines between old entries, below the block" {
+  _full_sandbox_env
+  # the alias needs brew, so the block must stand at the place of the first entry
+  printf '%s\n' '' 'alias today="$(brew --prefix)/bin/gdate +%d"' '' > "$SANDBOX/mine"
+  { printf '# synobrew\neval "$(%s shellenv)"\n' "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"; cat "$SANDBOX/mine"
+    printf '# synobrew\nexport HOMEBREW_GIT_PATH="/old/git"\n'; } > "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$SB_HOME/.profile")" = '# synobrew start' ]
+  sed '1,/^# synobrew end$/d' "$SB_HOME/.profile" | cmp "$SANDBOX/mine" -
+}
+
 @test "persist_shellenv also configures fish when it is the interactive shell (not \$SHELL)" {
   _full_sandbox_env
   export SHELL="/bin/sh"        # DSM login shell...
