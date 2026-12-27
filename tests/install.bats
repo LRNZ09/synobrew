@@ -374,11 +374,15 @@ SH
   [[ "$(ls -ld "$SB_HOME/tmp")" == drwx-----T* ]]
 }
 
-@test "persist_shellenv sets HOMEBREW_NO_SANDBOX_LINUX (DSM cannot rootless-sandbox)" {
+@test "persist_shellenv removes HOMEBREW_NO_SANDBOX_LINUX from an existing block (Homebrew 7 deprecated it)" {
   _full_sandbox_env
+  export SHELL=/bin/sh SB_PARENT_COMM=fish
+  local fish="$SB_HOME/.config/fish/conf.d/synobrew.fish"; mkdir -p "$(dirname "$fish")"
+  printf '# synobrew start\nexport HOMEBREW_NO_SANDBOX_LINUX="1"\n# synobrew end\n' > "$SB_HOME/.profile"
+  printf '# synobrew start\nset -gx HOMEBREW_NO_SANDBOX_LINUX "1"\n# synobrew end\n' > "$fish"
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
-  grep -q 'HOMEBREW_NO_SANDBOX_LINUX' "$SB_HOME/.profile"
+  [ "$(cat "$SB_HOME/.profile" "$fish" | grep -c 'HOMEBREW_NO_SANDBOX_LINUX')" -eq 0 ]
 }
 
 @test "persist_shellenv wraps its lines in ONE removable # synobrew start/end block" {
@@ -387,8 +391,8 @@ SH
   [ "$status" -eq 0 ]
   # the complete file: each line on its own, no per-line markers
   printf '%s\n' '# synobrew start' "eval \"\$($SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv)\"" \
-    "export HOMEBREW_TEMP=\"$SB_HOME/tmp\"" 'export HOMEBREW_NO_SANDBOX_LINUX="1"' \
-    "export HOMEBREW_GIT_PATH=\"$SANDBOX/git-stub\"" '# synobrew end' | cmp - "$SB_HOME/.profile"
+    "export HOMEBREW_TEMP=\"$SB_HOME/tmp\"" "export HOMEBREW_GIT_PATH=\"$SANDBOX/git-stub\"" \
+    '# synobrew end' | cmp - "$SB_HOME/.profile"
 }
 
 @test "persist_shellenv preserves user rc content and collapses a legacy per-line entry into the block" {
@@ -400,7 +404,7 @@ SH
   grep -q '^export USER_THING=1$' "$SB_HOME/.profile"                     # user content kept
   [ "$(grep -c '^# synobrew start$' "$SB_HOME/.profile")" -eq 1 ]         # exactly one block
   [ "$(grep -c '^# synobrew$' "$SB_HOME/.profile")" -eq 0 ]               # legacy bare marker gone
-  [ "$(grep -c 'HOMEBREW_NO_SANDBOX_LINUX' "$SB_HOME/.profile")" -eq 1 ]  # not duplicated
+  [ "$(grep -c 'HOMEBREW_NO_SANDBOX_LINUX' "$SB_HOME/.profile")" -eq 0 ]  # its line gone too
 }
 
 @test "persist_shellenv leaves the block where it stands on a re-run" {
@@ -434,7 +438,7 @@ SH
 
 @test "persist_shellenv keeps the user's own line below a bare # synobrew comment" {
   _full_sandbox_env
-  # Old entries that the user edited, the override from the README, and lines that look like markers.
+  # Old entries that the user edited, other Homebrew lines, and lines that look like markers.
   local brew="$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
   printf '# synobrew\n%s\n' "eval \"\$($brew shellenv)\" && exec fish" "#eval \"\$($brew shellenv)\"" \
     'eval "$(brew shellenv)"' "#$brew shellenv fish | source" "$brew shellenv fish | source; exec fish" \
@@ -615,7 +619,7 @@ SH
   grep -q 'brew shellenv' "$SB_HOME/.profile"
   # AND the fish rc is written with fish-form lines:
   grep -q 'shellenv fish | source' "$SB_HOME/.config/fish/conf.d/synobrew.fish"
-  grep -q 'set -gx HOMEBREW_NO_SANDBOX_LINUX' "$SB_HOME/.config/fish/conf.d/synobrew.fish"
+  grep -q "set -gx HOMEBREW_TEMP \"$SB_HOME/tmp\"" "$SB_HOME/.config/fish/conf.d/synobrew.fish"
   grep -q "set -gx HOMEBREW_GIT_PATH \"$SANDBOX/git-stub\"" "$SB_HOME/.config/fish/conf.d/synobrew.fish"
 }
 
@@ -638,7 +642,7 @@ SH
   export SHELL="/bin/sh"
   export SB_PARENT_COMM="sh"        # parent is not fish...
   mkdir -p "$SB_HOME/.config/fish"  # ...but a fish config dir already exists
-  # lines of the user: the override from the README, another variable, and one without a marker
+  # lines of the user: one that unsets a variable, another variable, and one without a marker
   printf '# synobrew\n%s\n' 'set -e HOMEBREW_NO_SANDBOX_LINUX' 'set -gx HOMEBREW_NO_ANALYTICS 1' > "$SB_HOME/.config/fish/config.fish"
   echo 'set -gx HOMEBREW_TEMP "/big"' >> "$SB_HOME/.config/fish/config.fish"
   run bash "$SB_ROOT/install.sh" --yes
@@ -652,7 +656,8 @@ SH
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   [[ "$output" == *"EXPECTED on Synology"* ]]
-  [[ "$output" == *"HOMEBREW_NO_SANDBOX_LINUX=1"* ]]
+  [[ "$output" == *"without sandboxing"* ]]
+  [[ "$output" != *"HOMEBREW_NO_SANDBOX_LINUX"* ]]
   [[ "$output" == *"run 'brew doctor' yourself in a fresh shell"* ]]
 }
 
