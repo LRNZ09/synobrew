@@ -105,6 +105,27 @@ setup() { load_common; }
   [ "$output" = "/home/bob/.profile" ]
 }
 
+@test "sb_rc_file: bash -> .bash_profile when it hides .profile" {
+  printf '# moved here from ~/.profile\nexport EDITOR=vi   # was in ~/.profile\nalias edit="vi ~/.bash_profile"\n' > "$BATS_TEST_TMPDIR/.bash_profile"
+  run sb_rc_file bash "$BATS_TEST_TMPDIR"
+  [ "$output" = "$BATS_TEST_TMPDIR/.bash_profile" ]
+  : > "$BATS_TEST_TMPDIR/.bash_profile"     # an empty file hides .profile too
+  run sb_rc_file bash "$BATS_TEST_TMPDIR"
+  [ "$output" = "$BATS_TEST_TMPDIR/.bash_profile" ]
+}
+
+@test "sb_rc_file: sh -> .profile, also next to a .bash_profile" {
+  touch "$BATS_TEST_TMPDIR/.bash_profile"
+  run sb_rc_file sh "$BATS_TEST_TMPDIR"
+  [ "$output" = "$BATS_TEST_TMPDIR/.profile" ]
+}
+
+@test "sb_rc_file: bash -> .profile when .bash_profile reads it" {
+  echo '. ~/.profile' > "$BATS_TEST_TMPDIR/.bash_profile"
+  run sb_rc_file bash "$BATS_TEST_TMPDIR"
+  [ "$output" = "$BATS_TEST_TMPDIR/.profile" ]
+}
+
 @test "sb_shellenv_line: fish form" {
   run sb_shellenv_line fish /home/linuxbrew/.linuxbrew/bin/brew
   [ "$output" = "/home/linuxbrew/.linuxbrew/bin/brew shellenv fish | source" ]
