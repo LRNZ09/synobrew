@@ -485,6 +485,81 @@ SH
   [ "$(tail -n 1 "$SB_HOME/.profile")" = 'export HOMEBREW_NO_ANALYTICS=1' ]
 }
 
+@test "persist_shellenv writes into a symlinked rc file" {
+  _full_sandbox_env
+  touch "$SB_HOME/dotprofile"; ln -s dotprofile "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ -L "$SB_HOME/.profile" ]
+  grep -q 'brew shellenv' "$SB_HOME/dotprofile"
+  [ "$(ls -A "$SB_HOME" | grep -c 'synobrew\.tmp')" -eq 0 ]    # no temporary copy left
+}
+
+@test "persist_shellenv keeps the mode of the rc file with any umask" {
+  _full_sandbox_env
+  export SHELL=/bin/sh SB_PARENT_COMM=fish
+  touch "$SB_HOME/.profile"; chmod 664 "$SB_HOME/.profile"
+  umask 077
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [[ "$(ls -l "$SB_HOME/.profile")" == -rw-rw-r--* ]]
+  # the next file is new, so there the umask counts
+  [[ "$(ls -l "$SB_HOME/.config/fish/conf.d/synobrew.fish")" == -rw-------* ]]
+}
+
+@test "persist_shellenv replaces the rc file in one step" {
+  _full_sandbox_env
+  echo 'export USER_THING=1' > "$SB_HOME/.profile"
+  exec 4< "$SB_HOME/.profile"                       # a login that reads the file during the run
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(cat <&4)" = 'export USER_THING=1' ]          # it gets the complete old file
+}
+
+@test "persist_shellenv keeps the user's lines when awk hides a full disk" {
+  _full_sandbox_env
+  # On a full disk, BusyBox awk loses its output and still exits with 0. The file size
+  # limit stands in for the full disk.
+  mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\ntrap "" XFSZ; ulimit -f 0; "%s" "$@"; exit 0\n' "$(command -v awk)" > "$SANDBOX/bin/awk"
+  chmod +x "$SANDBOX/bin/awk"
+  echo 'export USER_THING=1' > "$SB_HOME/.profile"
+  PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/install.sh" --yes
+  [ "$(head -n 1 "$SB_HOME/.profile")" = 'export USER_THING=1' ]
+}
+
+@test "persist_shellenv does not change the rc file when a step of the write fails" {
+  _full_sandbox_env
+  export SB_PREFIX_STORE="$SB_PREFIX_MOUNT"; mkdir -p "$SB_PREFIX_MOUNT"   # the mount stub needs cp
+  mkdir "$SB_HOME/dots"; ln -s dots/profile "$SB_HOME/.profile"
+  echo 'export USER_THING=1' > "$SB_HOME/dots/profile"
+  local tool
+  for tool in cp awk mv; do
+    mkdir "$SANDBOX/$tool"                                       # a stub that notes its arguments and fails
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 1\n' "$SANDBOX/$tool/args" > "$SANDBOX/$tool/$tool"
+    chmod +x "$SANDBOX/$tool/$tool"
+    PATH="$SANDBOX/$tool:$PATH" run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot write: $SB_HOME/.profile (not changed)"* ]]
+    [ "$(cat "$SB_HOME/.profile")" = 'export USER_THING=1' ]
+  done
+  [ "$(grep -c 'dots/profile$' "$SANDBOX/awk/args")" -eq 1 ]     # one read, see _write_block
+  [ "$(sed -n 1p "$SANDBOX/cp/args")" = "$(sed -n 3p "$SANDBOX/mv/args")" ]    # no "cp -p", see _write_block
+  # The calls were "cp FILE COPY" and "mv -f COPY FILE". A rename is one step only inside one file
+  # system. The two calls come from two runs, and each run must have a copy of its own.
+  [ "$(dirname "$(sed -n 2p "$SANDBOX/mv/args")")" = "$(dirname "$(sed -n 3p "$SANDBOX/mv/args")")" ]
+  [ "$(sed -n 2p "$SANDBOX/mv/args")" != "$(sed -n 2p "$SANDBOX/cp/args")" ]
+}
+
+@test "persist_shellenv does not change the rc file when it cannot build the block" {
+  _full_sandbox_env
+  printf '# synobrew start\n# synobrew end\n\nexport USER_THING=1\n' > "$SB_HOME/.profile"; cp "$SB_HOME/.profile" "$SANDBOX/before"
+  printf() { [ "${2:-}" != '# synobrew start' ] && builtin printf "$@"; }; export -f printf
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  cmp "$SANDBOX/before" "$SB_HOME/.profile"
+}
+
 @test "persist_shellenv prints the lines of the block, and a dry run writes nothing" {
   _full_sandbox_env
   run bash "$SB_ROOT/install.sh" --dry-run --yes

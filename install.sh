@@ -307,26 +307,33 @@ _write_block() {
   log "lines for $rc:"; printf '  %s\n' "$@" >&2
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
-  local tmp="${rc}.synobrew.tmp.$$"
   [ -e "$rc" ] || : > "$rc"
-  BLOCK="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" awk '
-    # Read the file only once: another run can replace it between two reads. So put the
-    # lines in a list, where each complete block and each old entry is one item.
-    BEGIN { block = ENVIRON["BLOCK"] }
-    /^# synobrew start$/ { start = n + 1; next }
-    /^# synobrew end$/   { if (start) { n = start; line[n] = block; start = 0 }; next }
-    /^# synobrew$/       { old = NR + 1; next }
-    # An old entry counts only as old versions wrote it. When the user edited it, it stays.
-    NR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
-      /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { line[++n] = block; next }
-    NR == old            { line[++n] = "# synobrew" }   # a comment of the user, not our marker
-                         { line[++n] = $0 }
-    END {   # print one block: the first, or a new one at the end
-      line[++n] = block
-      for (i = 1; i <= n; i++) if (line[i] != block || !placed++) print line[i]
-    }
-  ' "$rc" > "$tmp"
-  mv -- "$tmp" "$rc"
+  # Write a copy, then rename it: after a full disk or a lost connection, the old file is
+  # still complete. A rename is one step only inside one file system, so the copy stands
+  # next to the real file.
+  local file tmp block; file="$(readlink -f "$rc")"; tmp="${file}.synobrew.tmp.$$"   # a symlink stays
+  {
+    (umask 0; cp "$file" "$tmp") &&   # same mode. Not cp -p: its chmod drops the ACL of DSM
+    block="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" &&
+    BLOCK="$block" awk '
+      # Read the file only once: another run can replace it between two reads. So put the
+      # lines in a list, where each complete block and each old entry is one item.
+      BEGIN { block = ENVIRON["BLOCK"] }
+      /^# synobrew start$/ { start = n + 1; next }
+      /^# synobrew end$/   { if (start) { n = start; line[n] = block; start = 0 }; next }
+      /^# synobrew$/       { old = NR + 1; next }
+      # An old entry counts only as old versions wrote it. When the user edited it, it stays.
+      NR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
+        /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { line[++n] = block; next }
+      NR == old            { line[++n] = "# synobrew" }   # a comment of the user, not our marker
+                           { line[++n] = $0 }
+      END {   # print one block: the first, or a new one at the end
+        line[++n] = block
+        for (i = 1; i <= n; i++) if (line[i] != block || !placed++) print line[i]
+      }
+    ' "$file" | cat > "$tmp" &&   # cat reports a full disk, BusyBox awk does not
+    mv -f "$tmp" "$file"
+  } || { rm -f "$tmp"; die "cannot write: $rc (not changed). Add the printed lines by hand."; }
   log "wrote # synobrew block to $rc"
 }
 
