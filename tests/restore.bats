@@ -125,3 +125,35 @@ teardown() { rm -rf "$SANDBOX"; }
     [ ! -e "$SB_LDD" ]
   done
 }
+
+@test "restore.sh replaces a symlink and leaves its target alone" {
+  # os-release is a link on many systems. An ldd can be a link to a program with more names.
+  printf 'ORIGINAL\n' > "$SANDBOX/lib-os-release"; ln -s lib-os-release "$SB_OSRELEASE"
+  printf '#!/bin/sh\necho "applet not found"\n' > "$SANDBOX/multi"; chmod +x "$SANDBOX/multi"
+  cp "$SANDBOX/multi" "$SANDBOX/multi.before"; ln -s multi "$SB_LDD"
+  run bash "$SB_ROOT/restore.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SANDBOX/lib-os-release")" = ORIGINAL ]
+  cmp "$SANDBOX/multi.before" "$SANDBOX/multi"
+  [ ! -L "$SB_OSRELEASE" ]; grep -q 'synobrew os-release shim' "$SB_OSRELEASE"
+  [ ! -L "$SB_LDD" ]; grep -q 'synobrew ldd shim' "$SB_LDD"
+}
+
+@test "restore.sh gives the shims the same mode with any umask" {
+  local mask
+  for mask in 000 077; do
+    rm -f "$SB_LDD" "$SB_OSRELEASE"
+    ( umask "$mask"; bash "$SB_ROOT/restore.sh" )
+    [ "$(ls -l "$SB_LDD" | cut -c1-10)" = -rwxr-xr-x ]
+    [ "$(ls -l "$SB_OSRELEASE" | cut -c1-10)" = -rw-r--r-- ]
+  done
+}
+
+@test "restore.sh stops and changes nothing when it cannot write a system file" {
+  mkdir "$SANDBOX/etc"; export SB_OSRELEASE="$SANDBOX/etc/os-release"
+  printf 'ORIGINAL\n' > "$SB_OSRELEASE"; chmod 555 "$SANDBOX/etc"
+  run bash "$SB_ROOT/restore.sh"
+  chmod 755 "$SANDBOX/etc"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SB_OSRELEASE")" = ORIGINAL ]
+}

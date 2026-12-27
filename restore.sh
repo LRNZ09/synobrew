@@ -50,6 +50,17 @@ ensure_mount() {
   run chown "$SB_OWNER" "$SB_PREFIX_STORE"
 }
 
+write_shim() {
+  # $1 system file, $2 mode, the content on stdin. The rename replaces a symlink and does not
+  # write to its target, and a write that fails leaves the old file complete.
+  if $DRY_RUN; then printf '[dry-run] write shim -> %s\n' "$1" >&2; return; fi
+  local tmp="$1.synobrew.tmp.$$"
+  if ! { cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"; }; then
+    rm -f "$tmp"; die "cannot write $1 (not changed)."
+  fi
+  log "wrote shim: $1"
+}
+
 ensure_ldd() {
   if [ -x "$SB_LDD" ]; then
     if "$SB_LDD" --version 2>/dev/null | grep -q 'synobrew'; then
@@ -60,16 +71,13 @@ ensure_ldd() {
       log "keeping existing non-synobrew ldd: $SB_LDD"; return
     fi
   fi
-  if $DRY_RUN; then printf '[dry-run] write ldd shim -> %s\n' "$SB_LDD" >&2; return; fi
-  cat > "$SB_LDD" <<EOF
+  write_shim "$SB_LDD" 755 <<EOF
 #!/bin/sh
 # synobrew ldd shim — Homebrew probes 'ldd --version' for glibc; DSM has no ldd.
 v=\$(${SB_LIBC} 2>/dev/null | sed -n 's/.*version \\([0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p' | head -n1)
 [ -n "\$v" ] || v=2.20
 echo "ldd (synobrew shim) \$v"
 EOF
-  chmod 755 "$SB_LDD"
-  log "wrote ldd shim: $SB_LDD"
 }
 
 ensure_osrelease() {
@@ -77,11 +85,10 @@ ensure_osrelease() {
   if [ -e "$SB_OSRELEASE" ] && grep -q 'synobrew os-release shim' "$SB_OSRELEASE" 2>/dev/null; then
     log "os-release shim already present: $SB_OSRELEASE"; return
   fi
-  if $DRY_RUN; then printf '[dry-run] write os-release -> %s\n' "$SB_OSRELEASE" >&2; return; fi
   # A foreign (non-synobrew) os-release we have not backed up yet -> preserve it
   # once. A prior .bak means install.sh's backup_if_present or an earlier boot
   # already saved the original, so we don't accumulate a backup every reboot.
-  if [ -e "$SB_OSRELEASE" ]; then
+  if ! $DRY_RUN && [ -e "$SB_OSRELEASE" ]; then
     local had_bak=false b
     for b in "$SB_OSRELEASE".synobrew.bak-*; do [ -e "$b" ] && { had_bak=true; break; }; done
     if ! $had_bak; then
@@ -92,7 +99,7 @@ ensure_osrelease() {
   local pv
   # shellcheck source=/dev/null
   pv="$( . "$SB_DSM_VERSION_FILE" 2>/dev/null; echo "${productversion:-7}" )"
-  cat > "$SB_OSRELEASE" <<EOF
+  write_shim "$SB_OSRELEASE" 644 <<EOF
 # synobrew os-release shim
 NAME="Synology DSM"
 ID=synology
@@ -101,7 +108,6 @@ PRETTY_NAME="Synology DSM ${pv}"
 VERSION="${pv}"
 VERSION_ID="${pv}"
 EOF
-  log "wrote os-release: $SB_OSRELEASE (DSM ${pv})"
 }
 
 main() {
