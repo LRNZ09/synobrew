@@ -29,7 +29,7 @@ repair or migrate an existing install in place.
 - Writes a `/usr/bin/ldd` shim (Homebrew probes glibc via `ldd`; DSM has none).
 - Writes `/etc/os-release` (cosmetic — silences a per-command warning).
 - Registers a **DSM boot task** that runs a one-line `mount` command held in DSM's own root-only config (nothing is installed under your home for the root boot task to run).
-- Persists shell env — it detects your **interactive** shell (including fish, which `$SHELL` misreports on DSM) and writes: the `brew shellenv` line, `HOMEBREW_TEMP` (keeps big temp writes off DSM's small system partition, created mode `1755`), `HOMEBREW_NO_SANDBOX_LINUX=1` (DSM kernels can't rootless-sandbox — see below), and `HOMEBREW_GIT_PATH` when a suitable system git is found. POSIX shells get these as a single `# synobrew start`…`# synobrew end` block in `~/.profile` (or `~/.zshrc`) — trivial to remove by hand; **fish** gets a self-contained drop-in at `~/.config/fish/conf.d/synobrew.fish`, which fish auto-sources _before_ your `config.fish` (so brew is ready before your interactive commands) and never touches `config.fish`.
+- Persists shell env — it detects your **interactive** shell (including fish, which `$SHELL` misreports on DSM) and writes: the `brew shellenv` line, `HOMEBREW_TEMP` (keeps big temp writes off DSM's small system partition; created with mode `1755` or stricter), `HOMEBREW_NO_SANDBOX_LINUX=1` (DSM kernels can't rootless-sandbox — see below), and `HOMEBREW_GIT_PATH` when a suitable system git is found. POSIX shells get these as a single `# synobrew start`…`# synobrew end` block in `~/.profile` (or `~/.zshrc`, or `~/.bash_profile` when that file hides `~/.profile` from bash) — trivial to remove by hand; **fish** gets a self-contained drop-in at `~/.config/fish/conf.d/synobrew.fish`, which fish auto-sources _before_ your `config.fish` (so brew is ready before your interactive commands) and never touches `config.fish`. A re-run replaces the block where it stands and keeps every line of yours outside it.
 - Existing system files are backed up as `<path>.synobrew.bak-<epoch>` before any overwrite.
 - On a **fresh** install (only when Homebrew isn't already present), it downloads and runs Homebrew's official installer via `curl | bash` from `raw.githubusercontent.com/Homebrew/install/HEAD` — this is inherent to Homebrew, not synobrew-specific. That revision is unpinned (`HEAD`); set `SB_BREW_INSTALL_URL` to a specific commit/tag to pin or audit it, and use `--dry-run` to see the action without running it.
 
@@ -68,7 +68,7 @@ Your first `brew` commands print `brew doctor`-style warnings that look alarming
 but are **normal on DSM** — none of them means the install failed:
 
 - **"Tier 2" / "your system glibc … is too old"** — DSM ships an old glibc, so Homebrew installs its _own_ glibc (a bottle download). Inherent to the platform, not synobrew. (arm64 Linux is Tier 2, or Tier 1 since Homebrew 5.0.)
-- **"Bubblewrap cannot create a rootless sandbox"** — DSM kernels disable unprivileged user namespaces (the same reason rootless Docker fails), and the `sysctl` lines `brew` suggests are Debian/Ubuntu-only and don't survive a DSM reboot. synobrew sets `HOMEBREW_NO_SANDBOX_LINUX=1` to silence it; that only disables isolation of formula _build/test_ steps, not installed software. Delete that line from your rc if you disagree.
+- **"Bubblewrap cannot create a rootless sandbox"** — DSM kernels disable unprivileged user namespaces (the same reason rootless Docker fails), and the `sysctl` lines `brew` suggests are Debian/Ubuntu-only and don't survive a DSM reboot. synobrew sets `HOMEBREW_NO_SANDBOX_LINUX=1` to silence it; that only disables isolation of formula _build/test_ steps, not installed software. To turn the isolation back on, put `unset HOMEBREW_NO_SANDBOX_LINUX` below the block (fish: `set -e HOMEBREW_NO_SANDBOX_LINUX` in `config.fish`). Do not edit the block itself: a re-run writes it again.
 - **"Git could not be found" / PATH / "bin not found" / "tools at both paths"** — install-time artifacts. `brew` resets its own `PATH` and can't see `/usr/local/bin`; synobrew fixes git via `HOMEBREW_GIT_PATH`, and the PATH notes clear as soon as you open a new shell that sources your rc.
 - **"No developer tools installed"** — advisory, and it **persists even after `brew install gcc`**: the check looks for a _system_ compiler in `/usr/bin`, which DSM doesn't ship. Bottle installs need no compiler at all; for the source builds common on aarch64, `brew install gcc` (itself a bottle) gives Homebrew its own compiler. So install gcc to _build_, but don't expect this warning to disappear.
 
@@ -99,7 +99,8 @@ sudo umount /home/linuxbrew && sudo rmdir /home/linuxbrew 2>/dev/null || true
 rm -rf ~/.tools/synobrew
 # 5. Remove synobrew's shell env. For fish: rm ~/.config/fish/conf.d/synobrew.fish
 #    For POSIX shells: delete the block between `# synobrew start` and
-#    `# synobrew end` (inclusive) in ~/.profile or ~/.zshrc.
+#    `# synobrew end` (inclusive) in each of these files that has it: ~/.profile,
+#    ~/.bash_profile, ~/.zshrc.
 ```
 
 ## Safety
