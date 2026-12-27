@@ -301,24 +301,29 @@ _write_block() {
   # by `# synobrew start` / `# synobrew end`. Replaces the block where it stands, so a
   # line that needs brew (`exec fish`) stays below it. Without a block, appends one.
   # An entry of an older version (a bare `# synobrew` and the one line of ours below it)
-  # counts as the block. Every other line stays, also one that equals ours.
+  # counts as the block. Every other line stays, also one that equals ours. A marker that
+  # marks nothing goes.
   local rc="$1"; shift
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
   local tmp="${rc}.synobrew.tmp.$$"
   [ -e "$rc" ] || : > "$rc"
   BLOCK="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" awk '
-    function place()     { if (!placed++) print ENVIRON["BLOCK"] }
-    /^# synobrew start$/ { insb = 1; next }
-    /^# synobrew end$/   { insb = 0; place(); next }
-    insb                 { next }
+    # Read the file only once: another run can replace it between two reads. So put the
+    # lines in a list, where each complete block and each old entry is one item.
+    BEGIN { block = ENVIRON["BLOCK"] }
+    /^# synobrew start$/ { start = n + 1; next }
+    /^# synobrew end$/   { if (start) { n = start; line[n] = block; start = 0 }; next }
     /^# synobrew$/       { old = NR + 1; next }
     # An old entry counts only as old versions wrote it. When the user edited it, it stays.
     NR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
-      /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { place(); next }
-    NR == old            { print "# synobrew" }   # a comment of the user, not our marker
-    { print }
-    END                  { place() }
+      /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { line[++n] = block; next }
+    NR == old            { line[++n] = "# synobrew" }   # a comment of the user, not our marker
+                         { line[++n] = $0 }
+    END {   # print one block: the first, or a new one at the end
+      line[++n] = block
+      for (i = 1; i <= n; i++) if (line[i] != block || !placed++) print line[i]
+    }
   ' "$rc" > "$tmp"
   mv -- "$tmp" "$rc"
   log "wrote # synobrew block to $rc"

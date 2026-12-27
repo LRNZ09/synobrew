@@ -459,6 +459,32 @@ SH
   head -n 2 "$SB_HOME/.profile" | cmp "$SANDBOX/before" -
 }
 
+@test "persist_shellenv keeps the lines below a start marker that has no end marker" {
+  _full_sandbox_env
+  # one above a complete block, one below it
+  printf '# synobrew start\nexport USER_THING=1\n# synobrew start\n# synobrew end\n# synobrew start\nexport USER_THING=2\n' > "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^export USER_THING=' "$SB_HOME/.profile")" -eq 2 ]
+  [ "$(grep -c '^# synobrew' "$SB_HOME/.profile")" -eq 2 ]    # one start + one end
+}
+
+@test "persist_shellenv keeps the lines above an end marker that has no start marker" {
+  _full_sandbox_env
+  printf '# synobrew start\n# synobrew end\nexport USER_THING=1\n# synobrew end\n' > "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$SB_HOME/.profile")" = 'export USER_THING=1' ]
+}
+
+@test "persist_shellenv keeps the user's Homebrew line below a block with a stray marker above it" {
+  _full_sandbox_env
+  printf '# synobrew\n# synobrew start\n# synobrew end\nexport HOMEBREW_NO_ANALYTICS=1\n' > "$SB_HOME/.profile"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 1 "$SB_HOME/.profile")" = 'export HOMEBREW_NO_ANALYTICS=1' ]
+}
+
 @test "persist_shellenv also configures fish when it is the interactive shell (not \$SHELL)" {
   _full_sandbox_env
   export SHELL="/bin/sh"        # DSM login shell...
