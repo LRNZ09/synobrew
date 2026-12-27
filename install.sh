@@ -298,31 +298,28 @@ sudo_keepalive() {
 
 _write_block() {
   # $1 rc file; remaining args = lines to place inside ONE managed block delimited
-  # by `# synobrew start` / `# synobrew end`. Idempotent and self-healing: strips
-  # any existing managed block (and any legacy per-line `# synobrew` entries from
-  # older versions) before appending a fresh block, so re-runs converge to a single
-  # block that the user can remove by deleting everything between the two markers.
+  # by `# synobrew start` / `# synobrew end`. Replaces the block where it stands, so a
+  # line that needs brew (`exec fish`) stays below it. Without a block, appends one.
+  # Also strips the per-line `# synobrew` entries of older versions.
   local rc="$1"; shift
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
   local want="${rc}.synobrew.want.$$" tmp="${rc}.synobrew.tmp.$$"
   printf '%s\n' "$@" > "$want"
-  if [ -f "$rc" ]; then
-    # Keep the user's lines; drop our managed block, the legacy bare marker, and any
-    # stray line identical to one we're about to (re)write (old per-line format).
-    awk '
-      NR==FNR              { want[$0] = 1; next }
-      /^# synobrew start$/ { insb = 1; next }
-      /^# synobrew end$/   { insb = 0; next }
-      insb                 { next }
-      /^# synobrew$/       { next }
-      ($0 in want)         { next }
-      { print }
-    ' "$want" "$rc" > "$tmp"
-  else
-    : > "$tmp"
-  fi
-  { printf '# synobrew start\n'; cat "$want"; printf '# synobrew end\n'; } >> "$tmp"
+  [ -e "$rc" ] || : > "$rc"
+  # Keep the user's lines; drop our managed block, the legacy bare marker, and any
+  # stray line identical to one we're about to (re)write (old per-line format).
+  BLOCK="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" awk '
+    function place()     { if (!placed++) print ENVIRON["BLOCK"] }
+    NR==FNR              { want[$0] = 1; next }
+    /^# synobrew start$/ { insb = 1; next }
+    /^# synobrew end$/   { insb = 0; place(); next }
+    insb                 { next }
+    /^# synobrew$/       { next }
+    ($0 in want)         { next }
+    { print }
+    END                  { place() }
+  ' "$want" "$rc" > "$tmp"
   mv -- "$tmp" "$rc"
   rm -f "$want"
   log "wrote # synobrew block to $rc"

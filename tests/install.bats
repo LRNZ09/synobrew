@@ -375,9 +375,10 @@ SH
   _full_sandbox_env
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^# synobrew start$' "$SB_HOME/.profile")" -eq 1 ]
-  [ "$(grep -c '^# synobrew end$' "$SB_HOME/.profile")" -eq 1 ]
-  [ "$(grep -c '^# synobrew' "$SB_HOME/.profile")" -eq 2 ]   # only start + end, no per-line markers
+  # the complete file: each line on its own, no per-line markers
+  printf '%s\n' '# synobrew start' "eval \"\$($SB_PREFIX_MOUNT/.linuxbrew/bin/brew shellenv)\"" \
+    "export HOMEBREW_TEMP=\"$SB_HOME/tmp\"" 'export HOMEBREW_NO_SANDBOX_LINUX="1"' \
+    "export HOMEBREW_GIT_PATH=\"$SANDBOX/git-stub\"" '# synobrew end' | cmp - "$SB_HOME/.profile"
 }
 
 @test "persist_shellenv preserves user rc content and collapses a legacy per-line entry into the block" {
@@ -390,6 +391,18 @@ SH
   [ "$(grep -c '^# synobrew start$' "$SB_HOME/.profile")" -eq 1 ]         # exactly one block
   [ "$(grep -c '^# synobrew$' "$SB_HOME/.profile")" -eq 0 ]               # legacy bare marker gone
   [ "$(grep -c 'HOMEBREW_NO_SANDBOX_LINUX' "$SB_HOME/.profile")" -eq 1 ]  # not duplicated
+}
+
+@test "persist_shellenv leaves the block where it stands on a re-run" {
+  _full_sandbox_env
+  run bash "$SB_ROOT/install.sh" --yes
+  # A shell from Homebrew needs the PATH that the block sets. Above the block, exec
+  # does not find it, and the login ends.
+  echo 'exec fish' >> "$SB_HOME/.profile"
+  cp "$SB_HOME/.profile" "$SANDBOX/before"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  cmp "$SANDBOX/before" "$SB_HOME/.profile"
 }
 
 @test "persist_shellenv also configures fish when it is the interactive shell (not \$SHELL)" {
