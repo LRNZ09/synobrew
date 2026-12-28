@@ -30,7 +30,7 @@ repair or migrate an existing install in place.
 - Writes `/etc/os-release` (cosmetic — silences a per-command warning).
 - Registers a **DSM boot task** that runs a one-line `mount` command held in DSM's own root-only config (nothing is installed under your home for the root boot task to run).
 - Persists shell env — it detects your **interactive** shell (including fish, which `$SHELL` misreports on DSM) and writes: the `brew shellenv` line, `HOMEBREW_TEMP` (keeps big temp writes off DSM's small system partition; created with mode `1755` or stricter), and `HOMEBREW_GIT_PATH` when a suitable system git is found. POSIX shells get these as a single `# synobrew start`…`# synobrew end` block in `~/.profile` (or `~/.zshrc`, or `~/.bash_profile` when that file hides `~/.profile` from bash) — trivial to remove by hand; **fish** gets a self-contained drop-in at `~/.config/fish/conf.d/synobrew.fish`, which fish auto-sources _before_ your `config.fish` (so brew is ready before your interactive commands) and never touches `config.fish`. A re-run replaces the block where it stands and keeps every line of yours outside it. To override a value, set it again below the block (fish: in `config.fish`), not inside it.
-- Existing system files are backed up as `<path>.synobrew.bak-<epoch>` before any overwrite.
+- An original `/usr/bin/ldd` or `/etc/os-release` is backed up as `<path>.synobrew.bak-<epoch>` just before synobrew replaces it. An `ldd` that prints a version stays as it is.
 - On a **fresh** install (only when Homebrew isn't already present), it downloads and runs Homebrew's official installer via `curl | bash` from `raw.githubusercontent.com/Homebrew/install/HEAD` — this is inherent to Homebrew, not synobrew-specific. That revision is unpinned (`HEAD`); set `SB_BREW_INSTALL_URL` to a specific commit/tag to pin or audit it, and use `--dry-run` to see the action without running it.
 
 ## Install
@@ -80,7 +80,7 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
 
 `install.sh` is **install-or-repair**. Re-running it detects the current state:
 
-- **Already synobrew-managed** → re-applies any missing shims/mount/shellenv.
+- **Already synobrew-managed** → re-applies the shims, the mount and the shellenv where they are missing or outdated.
 - **Prefix backed elsewhere** (e.g. an older whole-homes-share mount, or a plain
   directory) → **migrates** the data into `~/.tools/synobrew/prefix` and re-points
   the mount. Safe because the logical prefix `/home/linuxbrew/.linuxbrew` never
@@ -93,11 +93,16 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
 ```sh
 # 1. Homebrew's own uninstaller (as your user):
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
-# 2. Remove synobrew's shims (restore any *.synobrew.bak-* you want to keep first):
-sudo rm -f /usr/bin/ldd /etc/os-release
+# 2. Remove synobrew's shims. These lines delete a file only if synobrew wrote it:
+sudo grep -qs '^# synobrew .* shim' /usr/bin/ldd && sudo rm /usr/bin/ldd
+sudo grep -qs '^# synobrew .* shim' /etc/os-release && sudo rm /etc/os-release
+#    An original that synobrew replaced has a backup beside it, <path>.synobrew.bak-<epoch>.
+#    Only if <path> is gone now, move the newest one back: sudo mv -n <backup> <path>
 # 3. Unmount and remove the mount point (only if empty / you created it):
 sudo umount /home/linuxbrew && sudo rmdir /home/linuxbrew 2>/dev/null || true
-# 4. Delete the Boot-up task in Task Scheduler, then remove the prefix store:
+# 4. Delete the Boot-up task in Task Scheduler. Homebrew's uninstaller can leave your data in
+#    the prefix store, for example a database in ~/.tools/synobrew/prefix/.linuxbrew/var.
+#    Copy what you need, then remove the store:
 rm -rf ~/.tools/synobrew
 # 5. Remove synobrew's shell env. For fish: rm ~/.config/fish/conf.d/synobrew.fish
 #    For POSIX shells: delete the block between `# synobrew start` and
@@ -108,8 +113,8 @@ rm -rf ~/.tools/synobrew
 ## Safety
 
 `set -euo pipefail`; runs as a non-root user with ordinary `sudo` (no `NOPASSWD`
-fragment); idempotent; `--dry-run` previews every privileged action; system files
-are backed up before overwrite. Prefer **clone → read → run** over piping into a shell.
+fragment); idempotent; `--dry-run` previews every privileged action; an original system
+file is backed up before synobrew replaces it. Prefer **clone → read → run** over piping into a shell.
 
 ## Development
 

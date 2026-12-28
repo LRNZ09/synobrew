@@ -158,33 +158,13 @@ SB_EPOCH="${SB_EPOCH:-$(date +%s)}"
 # pipe-capturing harness (bats) waits on it — a low value keeps the suite fast.
 SB_KEEPALIVE_INTERVAL="${SB_KEEPALIVE_INTERVAL:-50}"
 
-backup_if_present() {
-  # Back up a genuine PRE-EXISTING (non-synobrew) file exactly once, before we
-  # first overwrite it. Skip our own shim/file, and skip if we already backed it
-  # up on an earlier run — so idempotent re-runs don't accumulate junk backups.
-  [ -e "$1" ] || return 0
-  if { "$1" --version 2>/dev/null || cat "$1" 2>/dev/null; } | grep -q synobrew; then
-    log "already synobrew's own $1; not backing up"; return 0
-  fi
-  local existing
-  for existing in "$1".synobrew.bak-*; do
-    [ -e "$existing" ] && { log "backup already exists for $1; skipping"; return 0; }
-  done
-  local bak; bak="$(sb_bak_name "$1" "$SB_EPOCH")"
-  # Copy via sudo: the target may be a root-owned system file (/etc/os-release,
-  # /usr/bin/ldd), so a non-root cp would EACCES and abort under set -e. sudo is
-  # already primed by sudo_keepalive (runs before apply_shims).
-  run "$SB_SUDO" cp -a "$1" "$bak"
-  log "backed up $1 -> $bak"
-}
-
 apply_shims() {
-  backup_if_present "$SB_LDD"
-  backup_if_present "$SB_OSRELEASE"
-  local flag=""; $DRY_RUN && flag="--dry-run"
+  # A dry run starts the preview of restore.sh as the user. It only reads.
+  local as_root="$SB_SUDO" flag=""
+  if $DRY_RUN; then as_root=env flag="--dry-run"; fi
   # Pass SB_* through sudo via `sudo env ...`: sudo's default env_reset would
-  # otherwise strip them and restore.sh would use root's defaults.
-  run "$SB_SUDO" env \
+  # otherwise strip them and restore.sh would stop.
+  "$as_root" env \
     SB_PREFIX_MOUNT="$SB_PREFIX_MOUNT" SB_PREFIX_STORE="$SB_PREFIX_STORE" \
     SB_OWNER="$SB_OWNER" SB_LDD="$SB_LDD" SB_OSRELEASE="$SB_OSRELEASE" \
     SB_LIBC="$SB_LIBC" SB_DSM_VERSION_FILE="$SB_DSM_VERSION_FILE" SB_MOUNT="$SB_MOUNT" \
@@ -229,7 +209,7 @@ migrate_prefix() {
   # the old prefix aside; it stays HIDDEN beneath the bind mount restore.sh adds.
   if [ -d "${mnt}/.linuxbrew" ]; then
     run mv "${mnt}/.linuxbrew" "${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}"
-    log "old prefix moved to ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH} (then reboot or re-run restore.sh)."
+    log "old prefix moved to ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH} (then reboot or re-run install.sh)."
   fi
 }
 

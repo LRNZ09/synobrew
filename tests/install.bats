@@ -15,6 +15,7 @@ setup() {
   export SB_PREFIX_MOUNT="$SANDBOX/home_linuxbrew"
   export SB_PREFIX_STORE="$SANDBOX/store"
   export SB_BREW="$SANDBOX/no-such-brew"
+  export SB_LDD="$SANDBOX/ldd" SB_OSRELEASE="$SANDBOX/os-release"   # a dry run reads them too
   export SB_KEEPALIVE_INTERVAL=1   # keep the sudo keep-alive's orphaned sleep short so bats doesn't block on it
   # Pin shell + git detection so persist_shellenv is hermetic (never reads the host's
   # $SHELL, parent process, or git).
@@ -136,8 +137,6 @@ SH
 _full_sandbox_env() {
   export SB_PREFIX_MOUNT="$SANDBOX/home_linuxbrew"
   export SB_PREFIX_STORE="$SANDBOX/store"
-  export SB_LDD="$SANDBOX/ldd"
-  export SB_OSRELEASE="$SANDBOX/os-release"
   export SB_LIBC="/no/libc"
   export SB_BREW="$SANDBOX/no-such-brew"      # nothing "elsewhere" unless a test sets it
   # SHELL / SB_PARENT_COMM / SB_GIT (a new-enough git stub) are pinned in setup().
@@ -226,6 +225,26 @@ SH
   [[ "$output" == *"mount -o bind '$SB_PREFIX_STORE' $SB_PREFIX_MOUNT"* ]]
 }
 
+@test "install.sh --dry-run previews each root step, without sudo and without a change" {
+  _full_sandbox_env
+  printf "#!/bin/sh\ntouch %s/sudo-was-called\n" "$SANDBOX" > "$SB_SUDO"
+  echo ORIGINAL > "$SB_OSRELEASE"; echo BROKEN > "$SB_LDD"
+  local before; before="$(ls "$SANDBOX")"
+  run bash "$SB_ROOT/install.sh" --dry-run --yes
+  [ "$status" -eq 0 ]
+  local step
+  for step in "mkdir -p $SB_PREFIX_MOUNT" "$SB_MOUNT -o bind $SB_PREFIX_STORE $SB_PREFIX_MOUNT" \
+    "chown $(id -un):$(id -gn) $SB_PREFIX_MOUNT" "chown $(id -un):$(id -gn) $SB_PREFIX_STORE" \
+    "cp -a $SB_LDD $SB_LDD.synobrew.bak-" "write shim -> $SB_LDD" \
+    "cp -a $SB_OSRELEASE $SB_OSRELEASE.synobrew.bak-" "write shim -> $SB_OSRELEASE"; do
+    [[ "$output" == *"[dry-run] $step"* ]]
+  done
+  [[ "$output" != *"bind-mounted"* ]]            # a preview does not say that it did something
+  [[ "$output" != *"restore complete"* ]]
+  [ "$(ls "$SANDBOX")" = "$before" ]
+  [ "$(cat "$SB_LDD" "$SB_OSRELEASE")" = "$(printf "BROKEN\nORIGINAL")" ]
+}
+
 @test "fresh install (real, sandboxed) installs via the stub + writes persistence + shellenv" {
   _full_sandbox_env
   run bash "$SB_ROOT/install.sh" --yes
@@ -265,22 +284,18 @@ SH
   [[ "$output" != *"done."* ]]                       # never reports success
 }
 
-@test "apply_shims backs up a pre-existing non-synobrew ldd/os-release exactly once" {
+@test "install.sh leaves the two system files to restore.sh, which backs up an original once" {
   _full_sandbox_env
-  printf 'REAL-OSRELEASE-SENTINEL\n' > "$SB_OSRELEASE"
-  printf '#!/bin/sh\necho "ldd (GNU libc) 2.31"\n' > "$SB_LDD"; chmod +x "$SB_LDD"
-  run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 0 ]
-  osbak=$(compgen -G "$SB_OSRELEASE.synobrew.bak-*") || true
-  [ -n "$osbak" ]                                                       # a backup was made
-  [ "$(compgen -G "$SB_OSRELEASE.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
-  grep -q REAL-OSRELEASE-SENTINEL "$osbak"                              # it holds the ORIGINAL content
-  lddbak=$(compgen -G "$SB_LDD.synobrew.bak-*") || true
-  [ -n "$lddbak" ]; grep -q 'GNU libc' "$lddbak"
-  # second run: the files are now synobrew's own -> no additional backup piles up
-  run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 0 ]
-  [ "$(compgen -G "$SB_OSRELEASE.synobrew.bak-*" | wc -l | tr -d ' ')" -eq 1 ]
+  echo ORIGINAL > "$SB_OSRELEASE"
+  printf '#!/bin/sh\necho "ldd (GNU libc) 2.31"\n' > "$SB_LDD"; chmod +x "$SB_LDD"; cp "$SB_LDD" "$SANDBOX/ldd.before"
+  local i
+  for i in 1 2; do
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 0 ]
+    [ "$(cat "$SB_OSRELEASE".synobrew.bak-*)" = ORIGINAL ]   # one backup, also after the second run
+  done
+  cmp "$SANDBOX/ldd.before" "$SB_LDD"                          # it prints a version, thus it stays
+  [ -z "$(compgen -G "$SB_LDD.synobrew.bak-*")" ]            # and needs no backup
 }
 
 @test "shellenv is idempotent across two runs" {
@@ -306,6 +321,7 @@ SH
   [ -x "$SB_PREFIX_STORE/.linuxbrew/bin/brew" ]
   grep -q payload "$SB_PREFIX_STORE/.linuxbrew/marker.txt"
   compgen -G "$SB_PREFIX_MOUNT/.linuxbrew.synobrew-old-*" > /dev/null
+  [[ "$output" == *"re-run install.sh"* ]]   # not restore.sh, which does not run by hand
 }
 
 @test "migrate refuses to clobber a non-empty target store" {
