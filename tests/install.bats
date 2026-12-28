@@ -16,6 +16,7 @@ setup() {
   export SB_PREFIX_STORE="$SANDBOX/store"
   export SB_BREW="$SANDBOX/no-such-brew"
   export SB_LDD="$SANDBOX/ldd" SB_OSRELEASE="$SANDBOX/os-release"   # a dry run reads them too
+  export SB_PROC="$SANDBOX/proc"; mkdir "$SB_PROC"   # no programs, unless a test adds one with _program
   export SB_KEEPALIVE_INTERVAL=1   # keep the sudo keep-alive's orphaned sleep short so bats doesn't block on it
   # Pin shell + git detection so persist_shellenv is hermetic (never reads the host's
   # $SHELL, parent process, or git).
@@ -161,8 +162,16 @@ SH
 # real /home/linuxbrew, no real brew).
 _old_prefix() {
   # A Homebrew that is a plain folder at the prefix, thus one that synobrew moves.
-  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin"
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin" "$SB_PREFIX_MOUNT/.linuxbrew/var/db"
   printf "#!/bin/sh\necho brew\n" > "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"; chmod +x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
+}
+
+_program() {
+  # $1 process id, $2 name, $3 the link in its /proc folder that leads into the old prefix
+  # It leads there by another path, as in a container or when /home is a bind mount.
+  mkdir -p "$SB_PROC/$1/fd"; echo "$2" > "$SB_PROC/$1/comm"
+  ln -sfn "$SB_PREFIX_MOUNT/.linuxbrew" "$SANDBOX/other-path"
+  ln -s "$SANDBOX/other-path/var/db" "$SB_PROC/$1/$3"
 }
 
 _full_sandbox_env() {
@@ -500,19 +509,21 @@ SH
   [ ! -e "$SB_PREFIX_STORE" ]
 }
 
-@test "migrate stops when the copy fails or has no brew, and the old prefix stays" {
+@test "migrate stops when the copy fails or has no brew, and the next run finishes" {
   _full_sandbox_env
   _old_prefix
   cp "$SB_RSYNC" "$SANDBOX/rsync-ok"
   local end
-  for end in '"$0-ok" "$@"; exit 23' 'exit 0'; do   # a complete copy with an error, then no copy at all
-    rm -rf "$SB_PREFIX_STORE"
+  for end in 'exit 0' '"$0-ok" "$@"; exit 23'; do   # no copy at all, then a complete copy with an error
     printf '#!/bin/sh\n%s\n' "${end/\$0-ok/$SANDBOX/rsync-ok}" > "$SB_RSYNC"
     run bash "$SB_ROOT/install.sh" --yes
     [ "$status" -ne 0 ]
     [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
     [ ! -e "$MOUNT_LOG" ]
   done
+  SB_RSYNC="$SANDBOX/rsync-ok" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(ls -A "$SB_PREFIX_STORE")" = .linuxbrew ]
 }
 
 @test "migrate keeps owners, modes and links, and mounts only after the copy" {
@@ -521,8 +532,163 @@ SH
   sed 's|^mkdir -p "$dst"$|echo "RSYNC $*" >> "$MOUNT_LOG"; &|' "$SB_RSYNC" > "$SANDBOX/rsync-log"; chmod +x "$SANDBOX/rsync-log"
   SB_RSYNC="$SANDBOX/rsync-log" run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
-  [ "$(cut -d' ' -f1 "$MOUNT_LOG" | tr '\n' ' ')" = "RSYNC MOUNT " ]
-  grep -q '^RSYNC -aH --numeric-ids ' "$MOUNT_LOG"
+  [ "$(cut -d' ' -f1 "$MOUNT_LOG" | tr '\n' ' ')" = "RSYNC RSYNC MOUNT " ]
+  [ "$(grep -c '^RSYNC -aH --numeric-ids --delete ' "$MOUNT_LOG")" = 2 ]
+  [ "$(grep -c "^$SANDBOX/rsync-log " "$SANDBOX/sudo.log")" = 2 ]   # only root can read and keep the files of a service
+}
+
+@test "migrate stops before the copy while a program can write in the old prefix, and names it" {
+  _full_sandbox_env
+  _old_prefix
+  local link
+  for link in fd/5 cwd; do       # a file that is open for writing, or a database that works there
+    _program 123 my-database "$link"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"my-database (process 123)"* ]]
+    [ ! -e "$SB_PREFIX_STORE" ]
+    [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
+    rm -r "$SB_PROC/123"
+  done
+}
+
+@test "migrate asks through sudo which programs use the old prefix, because a service can have another user" {
+  _full_sandbox_env
+  _old_prefix
+  _program 123 my-database cwd; mv "$SB_PROC/123" "$SANDBOX/123"
+  sed "s|^exec |mv '$SANDBOX/123' '$SB_PROC/123' 2>/dev/null; &|" "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
+  SB_SUDO="$SANDBOX/sudo2" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"my-database (process 123)"* ]]
+  [ ! -e "$SB_PREFIX_STORE" ]
+}
+
+@test "migrate stops when it cannot see which programs use the old prefix" {
+  _full_sandbox_env
+  _old_prefix
+  sed 's|^exec |[ "$1" = sh ] \&\& exit 1; &|' "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
+  mkdir "$SANDBOX/bin" "$SANDBOX/no-bin"; printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/find"; chmod +x "$SANDBOX/bin/find"
+  local case
+  for case in "$SANDBOX/sudo2 no-bin" "$SB_SUDO bin"; do   # sudo fails, then find fails
+    PATH="$SANDBOX/${case#* }:$PATH" SB_SUDO="${case% *}" run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot see which programs use"* ]]
+    [ ! -e "$SB_PREFIX_STORE" ]
+  done
+}
+
+@test "migrate goes on while programs only read or run from the old prefix" {
+  [ -d /proc/self/fd ] || skip "needs /proc"
+  _full_sandbox_env
+  _old_prefix
+  export SB_PROC=/proc
+  local old="$SB_PREFIX_MOUNT/.linuxbrew" pid
+  echo text > "$old/read"; mkfifo "$SANDBOX/fifo"; cp "$BASH" "$old/bin/fish"   # not sleep: on Ubuntu 26.04 it needs its own name
+  ( cd /; exec "$old/bin/fish" -c 'read -r -t 60 <> "$0"' "$SANDBOX/fifo" 7< "$old/read" 3>&- ) & pid=$!
+  run bash "$SB_ROOT/install.sh" --yes
+  kill "$pid"
+  [ "$status" -eq 0 ]
+}
+
+@test "migrate stops when a program starts to write during a copy, and the next run finishes" {
+  _full_sandbox_env
+  _old_prefix
+  local pass
+  for pass in 1 2; do
+    _program 123 my-database cwd; mv "$SB_PROC/123" "$SANDBOX/123"; rm -f "$SANDBOX/passes"
+    printf '#!/bin/sh\n"%s" "$@"; echo >> "%s/passes"\n[ $(wc -l < "%s/passes") != %s ] || mv "%s/123" "%s/123"\n' \
+      "$SB_RSYNC" "$SANDBOX" "$SANDBOX" "$pass" "$SANDBOX" "$SB_PROC" > "$SANDBOX/rsync-slow"; chmod +x "$SANDBOX/rsync-slow"
+    SB_RSYNC="$SANDBOX/rsync-slow" run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"my-database (process 123)"* ]]
+    [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
+    [ ! -e "$MOUNT_LOG" ]
+    rm -r "$SB_PROC/123"
+  done
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(ls -A "$SB_PREFIX_STORE")" = .linuxbrew ]
+}
+
+@test "migrate also gets what changed during the copy" {
+  _full_sandbox_env
+  _old_prefix
+  printf '#!/bin/sh\n"%s" "$@"\necho LATER > "%s"\n' "$SB_RSYNC" "$SB_PREFIX_MOUNT/.linuxbrew/later" > "$SANDBOX/rsync-slow"; chmod +x "$SANDBOX/rsync-slow"
+  SB_RSYNC="$SANDBOX/rsync-slow" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SB_PREFIX_STORE/.linuxbrew/later")" = LATER ]
+}
+
+@test "migrate puts the copy on the disk before it renames the old prefix" {
+  # Without sync, a power cut leaves empty files in the store, and the old prefix is already gone.
+  _full_sandbox_env
+  _old_prefix; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\n[ -d "%s" ] && [ -d "%s" ] && : > "%s"\n' "$SB_PREFIX_MOUNT/.linuxbrew" "$SB_PREFIX_STORE/.linuxbrew" "$SANDBOX/synced" > "$SANDBOX/bin/sync"; chmod +x "$SANDBOX/bin/sync"
+  PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ -e "$SANDBOX/synced" ]
+}
+
+@test "migrate tells what to do when the mount fails, and does not offer to delete the old prefix" {
+  _full_sandbox_env
+  _old_prefix
+  SB_MOUNT=false run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Keep this session open"*"re-run install.sh"* ]]
+  [[ "$output" != *"rm -rf"* ]]
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+}
+
+@test "migrate refuses before the copy when .linuxbrew itself is a mount" {
+  _full_sandbox_env
+  _old_prefix
+  echo "/dev/x $SB_PREFIX_MOUNT/.linuxbrew ext4 rw 0 0" > "$SB_PROC_MOUNTS"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"mounted at $SB_PREFIX_MOUNT/.linuxbrew;"* ]]
+  [ ! -e "$SB_PREFIX_STORE" ]
+}
+
+@test "a dry run of the move uses no sudo and changes nothing, and it names a program that is in the way" {
+  _full_sandbox_env
+  _old_prefix
+  local before; before="$(ls -lAR "$SB_PREFIX_MOUNT")"
+  run bash "$SB_ROOT/install.sh" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[dry-run] $SB_SUDO mv $SB_PREFIX_MOUNT/.linuxbrew "* ]]
+  _program 123 my-database cwd
+  run bash "$SB_ROOT/install.sh" --dry-run
+  [[ "$output" == *"my-database (process 123)"* ]]
+  [ "$(ls -lAR "$SB_PREFIX_MOUNT")" = "$before" ]
+  [ ! -e "$SB_PREFIX_STORE" ]
+  [ ! -e "$SANDBOX/sudo.log" ]
+}
+
+@test "migrate renames the old prefix with sudo, because root can own the folder around it" {
+  _full_sandbox_env
+  _old_prefix
+  sed "s|^exec |[ \"\$1\" = mv ] \&\& chmod 755 '$SB_PREFIX_MOUNT'; &|" "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
+  chmod 555 "$SB_PREFIX_MOUNT"
+  SB_SUDO="$SANDBOX/sudo2" run bash "$SB_ROOT/install.sh" --yes
+  chmod 755 "$SB_PREFIX_MOUNT"
+  [ "$status" -eq 0 ]
+  [ -d "$(compgen -G "$SB_PREFIX_MOUNT/.linuxbrew.synobrew-old-*")" ]
+}
+
+@test "migrate stops when it cannot rename the old prefix, and the next run finishes" {
+  _full_sandbox_env
+  _old_prefix
+  sed 's|^exec |[ "$1" = mv ] \&\& exit 1; &|' "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
+  SB_SUDO="$SANDBOX/sudo2" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot rename"* ]]
+  [ ! -e "$MOUNT_LOG" ]
+  echo LATER > "$SB_PREFIX_MOUNT/.linuxbrew/later"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SB_PREFIX_STORE/.linuxbrew/later")" = LATER ]
+  [ "$(ls -A "$SB_PREFIX_STORE")" = .linuxbrew ]
 }
 
 @test "persist_shellenv sets HOMEBREW_GIT_PATH when the system git is new enough" {
