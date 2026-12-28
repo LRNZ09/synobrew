@@ -232,6 +232,7 @@ SH
   [ -d "$SB_PREFIX_STORE" ]                  # store created (and chowned user-owned)
   grep -q 'brew shellenv' "$SB_HOME/.profile"
   grep -q 'HOMEBREW_TEMP' "$SB_HOME/.profile"
+  [[ "$output" == *"You have this task already? Its command must start with \"mkdir\"."* ]]
 }
 
 @test "the printed boot command mounts the store when the complete line is pasted" {

@@ -260,6 +260,7 @@ synobrew:   Run command (paste the complete next line):
 
 mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${1}' ${SB_PREFIX_MOUNT}
 
+synobrew:   You have this task already? Its command must start with "mkdir". Correct it if not.
 synobrew: ---------------------------------------------------------------
 synobrew: (The command lives in DSM's root-only config — no script under your home
 synobrew:  runs as root. After a DSM *update*, re-run this installer to restore the shims.)
