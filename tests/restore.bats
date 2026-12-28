@@ -49,6 +49,12 @@ teardown() { rm -rf "$SANDBOX"; }
   [[ "$output" == *"2.36"* ]]
 }
 
+@test "restore.sh writes an ldd shim that Homebrew accepts when libc prints no version" {
+  SB_LIBC="$SANDBOX/no-such-libc" bash "$SB_ROOT/restore.sh"
+  source "$SB_ROOT/lib/common.sh"
+  sb_version_ge "$(sb_parse_glibc "$("$SB_LDD" --version)")" 2.13
+}
+
 @test "restore.sh writes DSM-derived os-release" {
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]

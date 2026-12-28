@@ -93,6 +93,31 @@ teardown() { rm -rf "$SANDBOX"; }
   [[ "$output" == *"preflight passed"* ]]
 }
 
+@test "preflight stops when the DSM version file is missing" {
+  SB_DSM_VERSION_FILE="$SANDBOX/no-such-file" run bash "$SB_ROOT/install.sh" --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"too old"* ]]
+}
+
+@test "preflight warns on DSM 7.1 and proceeds" {
+  printf 'majorversion="7"\nminorversion="1"\nproductversion="7.1.1"\n' > "$SB_DSM_VERSION_FILE"
+  run bash "$SB_ROOT/install.sh" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"7.1 is best-effort"* ]]
+}
+
+@test "preflight stops when the home folder is missing" {
+  SB_HOME="$SANDBOX/no-such-home" run bash "$SB_ROOT/install.sh" --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Enable Control Panel > User & Group"* ]]
+}
+
+@test "preflight warns when git is missing and proceeds" {
+  SB_GIT="$SANDBOX/no-such-git" run bash "$SB_ROOT/install.sh" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"git not found"* ]]
+}
+
 @test "detect_state: fresh when nothing present" {
   run bash "$SB_ROOT/install.sh" --dry-run
   [ "$status" -eq 0 ]
@@ -134,6 +159,12 @@ SH
 # Helper: a full hermetic sandbox — sudo is a no-op passthrough, mount/rsync/curl
 # are stubs, and Homebrew's installer is a local stub script (no network, no
 # real /home/linuxbrew, no real brew).
+_old_prefix() {
+  # A Homebrew that is a plain folder at the prefix, thus one that synobrew moves.
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin"
+  printf "#!/bin/sh\necho brew\n" > "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"; chmod +x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
+}
+
 _full_sandbox_env() {
   export SB_PREFIX_MOUNT="$SANDBOX/home_linuxbrew"
   export SB_PREFIX_STORE="$SANDBOX/store"
@@ -142,11 +173,13 @@ _full_sandbox_env() {
   # SHELL / SB_PARENT_COMM / SB_GIT (a new-enough git stub) are pinned in setup().
   # Tests override SB_GIT for old/absent-git cases.
 
-  # no-op sudo passthrough: drop -v/-k, strip -n, exec the rest (incl. `env`)
-  cat > "$SANDBOX/sudo" <<'SH'
+  # sudo stub: writes down each call, and passes on only what stands on the command line,
+  # as the env_reset of the real one does. MOUNT_LOG is for the mount stub.
+  cat > "$SANDBOX/sudo" <<SH
 #!/bin/sh
-case "$1" in -v|-k) exit 0 ;; -n) shift ;; esac
-exec "$@"
+echo "\$*" >> "$SANDBOX/sudo.log"
+case "\$1" in -v|-k) exit 0 ;; -n) shift ;; esac
+exec env -i PATH="\$PATH" MOUNT_LOG="$SANDBOX/mount.log" "\$@"
 SH
   chmod +x "$SANDBOX/sudo"; export SB_SUDO="$SANDBOX/sudo"
 
@@ -236,7 +269,7 @@ SH
   for step in "mkdir -p $SB_PREFIX_MOUNT" "$SB_MOUNT -o bind $SB_PREFIX_STORE $SB_PREFIX_MOUNT" \
     "chown $(id -un):$(id -gn) $SB_PREFIX_MOUNT" "chown $(id -un):$(id -gn) $SB_PREFIX_STORE" \
     "cp -a $SB_LDD $SB_LDD.synobrew.bak-" "write shim -> $SB_LDD" \
-    "cp -a $SB_OSRELEASE $SB_OSRELEASE.synobrew.bak-" "write shim -> $SB_OSRELEASE"; do
+    "cp -a $SB_OSRELEASE $SB_OSRELEASE.synobrew.bak-" "write shim -> $SB_OSRELEASE" "mkdir -p $SB_HOME/tmp"; do
     [[ "$output" == *"[dry-run] $step"* ]]
   done
   [[ "$output" != *"bind-mounted"* ]]            # a preview does not say that it did something
@@ -296,6 +329,99 @@ SH
   done
   cmp "$SANDBOX/ldd.before" "$SB_LDD"                          # it prints a version, thus it stays
   [ -z "$(compgen -G "$SB_LDD.synobrew.bak-*")" ]            # and needs no backup
+}
+
+@test "install.sh changes nothing unless the user answers yes" {
+  _full_sandbox_env
+  local answer before; before="$(ls -A "$SANDBOX" "$SB_HOME")"
+  for answer in n '' maybe; do
+    run bash "$SB_ROOT/install.sh" <<< "$answer"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"aborted by user"* ]]
+    [ "$(ls -A "$SANDBOX" "$SB_HOME")" = "$before" ]   # no sudo.log and no mount.log either
+  done
+  run bash "$SB_ROOT/install.sh" <<< y
+  [ "$status" -eq 0 ]
+}
+
+@test "install.sh asks for sudo first, and stops when sudo fails" {
+  _full_sandbox_env
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$SANDBOX/sudo.log")" = -v ]
+  rm "$MOUNT_LOG"; printf '#!/bin/sh\nexit 1\n' > "$SB_SUDO"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sudo authentication required"* ]]
+  [ ! -e "$MOUNT_LOG" ]
+}
+
+@test "install.sh refreshes sudo while the installer runs, and not after its own end" {
+  _full_sandbox_env
+  export SB_KEEPALIVE_INTERVAL=0.1
+  # An installer that waits until sudo was refreshed twice, for 10 seconds at most.
+  cat >> "$SB_BREW_INSTALL_URL" <<SH
+i=0; while [ "\$(grep -c '^-n true' "$SANDBOX/sudo.log")" -lt 2 ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
+SH
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  sleep 0.3
+  local n; n="$(grep -c '^-n true' "$SANDBOX/sudo.log")"
+  [ "$n" -ge 2 ]
+  sleep 0.5
+  [ "$(grep -c '^-n true' "$SANDBOX/sudo.log")" -eq "$n" ]
+}
+
+@test "install.sh runs restore.sh through sudo with each of its values" {
+  _full_sandbox_env
+  export SB_OWNER; SB_OWNER="$(id -un):$(id -gn)"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  local call v; call="$(grep 'restore\.sh' "$SANDBOX/sudo.log")"
+  for v in SB_PREFIX_MOUNT SB_PREFIX_STORE SB_OWNER SB_LDD SB_OSRELEASE SB_LIBC SB_DSM_VERSION_FILE SB_MOUNT; do
+    [[ " $call " == *" $v=${!v} "* ]]
+  done
+}
+
+@test "install.sh mounts the store before the installer of Homebrew runs" {
+  _full_sandbox_env
+  printf 'echo INSTALLER >> "%s"\n' "$MOUNT_LOG" >> "$SB_BREW_INSTALL_URL"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(cut -d' ' -f1 "$MOUNT_LOG" | tr '\n' ' ')" = "MOUNT INSTALLER " ]
+}
+
+@test "install.sh prints a boot command with the physical path of the store" {
+  _full_sandbox_env
+  mkdir "$SANDBOX/volume1"; ln -s volume1 "$SANDBOX/homes"     # DSM: /var/services/homes -> /volume1/homes
+  export SB_PREFIX_STORE="$SANDBOX/homes/store"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"mkdir -p $SB_PREFIX_MOUNT && mount -o bind '$(cd "$SANDBOX/volume1/store" && pwd -P)' $SB_PREFIX_MOUNT"* ]]
+}
+
+@test "the installer of Homebrew asks no questions with --yes, and only then" {
+  _full_sandbox_env
+  printf 'echo "NONINTERACTIVE=${NONINTERACTIVE:-}." >> "%s"\n' "$SANDBOX/installer.log" >> "$SB_BREW_INSTALL_URL"
+  bash "$SB_ROOT/install.sh" --yes
+  rm -r "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"
+  bash "$SB_ROOT/install.sh" <<< y
+  [ "$(cat "$SANDBOX/installer.log")" = "$(printf 'NONINTERACTIVE=1.\nNONINTERACTIVE=.')" ]
+}
+
+@test "fresh install aborts when the fetched Homebrew installer is empty" {
+  _full_sandbox_env
+  : > "$SB_BREW_INSTALL_URL"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"was empty"* ]]
+}
+
+@test "install.sh does not run the installer when Homebrew is there" {
+  _full_sandbox_env
+  bash "$SB_ROOT/install.sh" --yes
+  SB_CURL="$SANDBOX/no-such-curl" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
 }
 
 @test "shellenv is idempotent across two runs" {
@@ -362,6 +488,41 @@ SH
   [ "$status" -eq 0 ]
   [[ "$output" == *"state: foreign-backing"* ]]
   [ -x "$SB_PREFIX_STORE/.linuxbrew/bin/brew" ]   # migration proceeded, not refused
+}
+
+@test "migrate stops while a brew process runs" {
+  _full_sandbox_env
+  _old_prefix
+  printf '#!/bin/sh\nexit 0\n' > "$SB_PGREP"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"a 'brew' process is running"* ]]
+  [ ! -e "$SB_PREFIX_STORE" ]
+}
+
+@test "migrate stops when the copy fails or has no brew, and the old prefix stays" {
+  _full_sandbox_env
+  _old_prefix
+  cp "$SB_RSYNC" "$SANDBOX/rsync-ok"
+  local end
+  for end in '"$0-ok" "$@"; exit 23' 'exit 0'; do   # a complete copy with an error, then no copy at all
+    rm -rf "$SB_PREFIX_STORE"
+    printf '#!/bin/sh\n%s\n' "${end/\$0-ok/$SANDBOX/rsync-ok}" > "$SB_RSYNC"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -ne 0 ]
+    [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
+    [ ! -e "$MOUNT_LOG" ]
+  done
+}
+
+@test "migrate keeps owners, modes and links, and mounts only after the copy" {
+  _full_sandbox_env
+  _old_prefix
+  sed 's|^mkdir -p "$dst"$|echo "RSYNC $*" >> "$MOUNT_LOG"; &|' "$SB_RSYNC" > "$SANDBOX/rsync-log"; chmod +x "$SANDBOX/rsync-log"
+  SB_RSYNC="$SANDBOX/rsync-log" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ "$(cut -d' ' -f1 "$MOUNT_LOG" | tr '\n' ' ')" = "RSYNC MOUNT " ]
+  grep -q '^RSYNC -aH --numeric-ids ' "$MOUNT_LOG"
 }
 
 @test "persist_shellenv sets HOMEBREW_GIT_PATH when the system git is new enough" {
@@ -657,6 +818,14 @@ SH
   grep -q 'shellenv fish | source' "$SB_HOME/.config/fish/conf.d/synobrew.fish"
   grep -q "set -gx HOMEBREW_TEMP \"$SB_HOME/tmp\"" "$SB_HOME/.config/fish/conf.d/synobrew.fish"
   grep -q "set -gx HOMEBREW_GIT_PATH \"$SANDBOX/git-stub\"" "$SB_HOME/.config/fish/conf.d/synobrew.fish"
+}
+
+@test "persist_shellenv recognises a login shell (-fish) as the interactive shell" {
+  _full_sandbox_env
+  export SHELL=/bin/sh SB_PARENT_COMM=-fish
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ -f "$SB_HOME/.config/fish/conf.d/synobrew.fish" ]
 }
 
 @test "persist_shellenv warns about old entries in config.fish and does not touch the file" {
