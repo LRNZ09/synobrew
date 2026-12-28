@@ -85,6 +85,11 @@ setup() { load_common; }
   [ "$output" = "bash" ]
 }
 
+@test "sb_shell_from_path: zsh" {
+  run sb_shell_from_path /bin/zsh
+  [ "$output" = zsh ]
+}
+
 @test "sb_shell_from_path: unknown" {
   run sb_shell_from_path /usr/bin/nu
   [ "$output" = "other" ]
@@ -191,6 +196,14 @@ setup() { load_common; }
 @test "sb_is_mounted: false when path is not a mount point" {
   printf 'dev / ext4 rw 0 0\n' > "$BATS_TEST_TMPDIR/mounts"
   run sb_is_mounted /home/linuxbrew "$BATS_TEST_TMPDIR/mounts"
+  [ "$status" -ne 0 ]
+}
+
+@test "sb_is_mounted: false when only a folder inside or next to the path is a mount point" {
+  local f; f="$(mktemp)"
+  printf '/dev/a /home/linuxbrew/data ext4 rw 0 0\n/dev/b /home/linuxbrew2 ext4 rw 0 0\n' > "$f"
+  run sb_is_mounted /home/linuxbrew "$f"
+  rm -f "$f"
   [ "$status" -ne 0 ]
 }
 
