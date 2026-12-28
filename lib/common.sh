@@ -55,6 +55,11 @@ sb_rc_file() {
   # brew is on PATH before any interactive commands there (e.g. a brew-installed
   # fastfetch), and the user's own config.fish is never touched. It also makes
   # uninstall a single-file delete.
+  # A login bash that finds ~/.bash_profile does not read ~/.profile by itself.
+  # The pattern skips comments: a copy of Debian's ~/.profile names that file in one.
+  if [ "${1:-}" = bash ] && [ -f "${2}/.bash_profile" ] && ! grep -q '^[^#]*\.profile' "${2}/.bash_profile"; then
+    echo "${2}/.bash_profile"; return
+  fi
   case "${1:-}" in
     fish) echo "${2}/.config/fish/conf.d/synobrew.fish" ;;
     zsh) echo "${2}/.zshrc" ;;

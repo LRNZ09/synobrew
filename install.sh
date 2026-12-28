@@ -298,33 +298,42 @@ sudo_keepalive() {
 
 _write_block() {
   # $1 rc file; remaining args = lines to place inside ONE managed block delimited
-  # by `# synobrew start` / `# synobrew end`. Idempotent and self-healing: strips
-  # any existing managed block (and any legacy per-line `# synobrew` entries from
-  # older versions) before appending a fresh block, so re-runs converge to a single
-  # block that the user can remove by deleting everything between the two markers.
+  # by `# synobrew start` / `# synobrew end`. Replaces the block where it stands, so a
+  # line that needs brew (`exec fish`) stays below it. Without a block, appends one.
+  # An entry of an older version (a bare `# synobrew` and the one line of ours below it)
+  # counts as the block. Every other line stays, also one that equals ours. A marker that
+  # marks nothing goes. Returns 1 when it cannot write, and then the file keeps its content.
   local rc="$1"; shift
+  log "lines for $rc:"; printf '  %s\n' "$@" >&2
   if $DRY_RUN; then log "[dry-run] write # synobrew block ($# line(s)) to $rc"; return; fi
   mkdir -p "$(dirname "$rc")"
-  local want="${rc}.synobrew.want.$$" tmp="${rc}.synobrew.tmp.$$"
-  printf '%s\n' "$@" > "$want"
-  if [ -f "$rc" ]; then
-    # Keep the user's lines; drop our managed block, the legacy bare marker, and any
-    # stray line identical to one we're about to (re)write (old per-line format).
-    awk '
-      NR==FNR              { want[$0] = 1; next }
-      /^# synobrew start$/ { insb = 1; next }
-      /^# synobrew end$/   { insb = 0; next }
-      insb                 { next }
-      /^# synobrew$/       { next }
-      ($0 in want)         { next }
-      { print }
-    ' "$want" "$rc" > "$tmp"
-  else
-    : > "$tmp"
-  fi
-  { printf '# synobrew start\n'; cat "$want"; printf '# synobrew end\n'; } >> "$tmp"
-  mv -- "$tmp" "$rc"
-  rm -f "$want"
+  [ -e "$rc" ] || touch "$rc"   # not ": >", which ends the script when sh runs it
+  # Write a copy, then rename it: after a full disk or a lost connection, the old file is
+  # still complete. A rename is one step only inside one file system, so the copy stands
+  # next to the real file.
+  local file tmp block; file="$(readlink -f "$rc")"; tmp="${file}.synobrew.tmp.$$"   # a symlink stays
+  {
+    (umask 0; cp "$file" "$tmp") &&   # same mode. Not cp -p: its chmod drops the ACL of DSM
+    block="$(printf '%s\n' '# synobrew start' "$@" '# synobrew end')" &&
+    BLOCK="$block" awk '
+      # Read the file only once: another run can replace it between two reads. So put the
+      # lines in a list, where each complete block and each old entry is one item.
+      BEGIN { block = ENVIRON["BLOCK"] }
+      /^# synobrew start$/ { start = n + 1; next }
+      /^# synobrew end$/   { if (start) { n = start; line[n] = block; start = 0 }; next }
+      /^# synobrew$/       { old = NR + 1; next }
+      # An old entry counts only as old versions wrote it. When the user edited it, it stays.
+      NR == old && (/^eval "\$\(\/[^ ]*\/brew shellenv\)"$/ || /^\/[^ ]*\/brew shellenv fish \| source$/ ||
+        /^(export|set -gx) HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)[= ]"[^"]*"$/) { line[++n] = block; next }
+      NR == old            { line[++n] = "# synobrew" }   # a comment of the user, not our marker
+                           { line[++n] = $0 }
+      END {   # print one block: the first, or a new one at the end
+        line[++n] = block
+        for (i = 1; i <= n; i++) if (line[i] != block || !placed++) print line[i]
+      }
+    ' "$file" | cat > "$tmp" &&   # cat reports a full disk, BusyBox awk does not
+    mv -f "$tmp" "$file"
+  } || { rm -f "$tmp"; return 1; }
   log "wrote # synobrew block to $rc"
 }
 
@@ -367,10 +376,18 @@ persist_shellenv() {
   run mkdir -p "$SB_HOME/tmp"
   # HOMEBREW_TEMP must not be world-writable without the sticky bit (brew doctor
   # flags it, and it's a real security nit on a shared FS). mkdir's mode follows
-  # the ambient umask — world-writable on DSM — so set it explicitly. 1755 = sticky
-  # + owner-only writable, matching Homebrew's own `install -d -m 1755` advice.
-  run chmod 1755 "$SB_HOME/tmp"
-  local sh rc written=""
+  # the ambient umask — world-writable on DSM — so take the write bits of group and
+  # others away. On DSM a new dir then gets 1755, matching Homebrew's own
+  # `install -d -m 1755` advice. A ~/tmp that the user made private stays private.
+  run chmod go-w,+t "$SB_HOME/tmp"
+  # Versions before the conf.d drop-in wrote to config.fish, which fish reads last. Look at the
+  # line below the marker too: the user can write the same comment above a line of their own.
+  if awk '/^# synobrew$/ { old = NR + 1 }
+          NR == old && /^(\/.*brew shellenv fish|set -gx HOMEBREW_(TEMP|NO_SANDBOX_LINUX|GIT_PATH)) / { found = 1 }
+          END { exit !found }' "$SB_HOME/.config/fish/config.fish" 2>/dev/null; then
+    warn "$SB_HOME/.config/fish/config.fish has '# synobrew' entries of an older version, and they override the new ones. Delete each marker and the line below it."
+  fi
+  local sh rc written="" failed=""
   for sh in "${shells[@]}"; do
     rc="$(sb_rc_file "$sh" "$SB_HOME")"
     # Build the managed block. HOMEBREW_TEMP keeps Homebrew's large temp writes off
@@ -382,9 +399,9 @@ persist_shellenv() {
     if $set_git_path; then
       block+=("$(sb_env_line "$sh" HOMEBREW_GIT_PATH "$git_path")")
     fi
-    _write_block "$rc" "${block[@]}"
-    written="$written $rc"
+    if _write_block "$rc" "${block[@]}"; then written="$written $rc"; else failed="$failed $rc"; fi
   done
+  [ -z "$failed" ] || die "cannot write:${failed} (not changed). Add the printed lines by hand."
   log "shell env persisted in:${written} (open a new shell or source it)."
   log "configured shell(s): ${shells[*]} — if you use a different shell, add the printed lines to its rc."
 }
