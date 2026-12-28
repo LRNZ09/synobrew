@@ -85,9 +85,9 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
   directory) → **migrates** the data into `~/.tools/synobrew/prefix` and re-points
   the mount. Safe because the logical prefix `/home/linuxbrew/.linuxbrew` never
   changes. **Snapshot first**; the old copy is left aside, never deleted.
-  It stops when a program can still write in the old copy, for example a database, and
-  names the program. Stop the program and run `./install.sh` again. Also after a copy that
-  failed, the next run goes on.
+  Stop your services first. The move stops when it finds a program that can still write in
+  the old copy, for example a database, and names it. It cannot see a program that opens
+  its file only for a moment. After a move that stopped or failed, run `./install.sh` again.
 - **Homebrew at a different prefix** → left untouched (bottles are path-specific);
   the installer offers a fresh standard-prefix install alongside it.
 

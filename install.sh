@@ -176,15 +176,21 @@ stop_if_in_use() {
   # Stops when a program can write in the folder $1: it has a file there open for writing, or it
   # works there, as a database does that opens its file only to save. A program that only reads
   # or runs from there can stay, for example the shell of the user. It asks as root, because a
-  # service can have another user.
-  local as_root="$SB_SUDO" links pids pid users=""
+  # service can have another user. It compares dev:inode and not the paths, because a container
+  # or a bind mount of /home shows the same file at another path.
+  local as_root="$SB_SUDO" pids pid users=""
   if $DRY_RUN; then as_root="env"; fi
+  # First "<dev:inode> <process id>/..." for each link that is open for writing, then
+  # "<dev:inode>" for each file in the folder. No file in the folder: the check did not work.
   # shellcheck disable=SC2016
-  links="$("$as_root" sh -c 'cd "$1" 2>/dev/null || exit 0
-    for p in [0-9]*; do ls -l "$p/cwd" "$p/fd" 2>/dev/null | sed "s/^/$p /"; done' _ "$SB_PROC")" \
-    || die "cannot see which programs use $1 (nothing moved)."
-  # A line is: <process id> l-wx------ ... <link> -> <file>. The w tells that it is open for writing.
-  pids="$(awk -v dir="$1/" '$2 ~ /^l.w/ && (at = index($0, " -> ")) && index(substr($0, at + 4) "/", dir) == 1 && !seen[$1]++ { print $1 }' <<< "$links")"
+  pids="$("$as_root" sh -c 'cd "$2" || exit 1
+    if stat -c %i . >/dev/null 2>&1; then opt=-c name=%n; else opt=-f name=%N; fi
+    find [0-9]*/cwd [0-9]*/fd -type l -perm -200 -exec stat -L "$opt" "%d:%i $name" {} + 2>/dev/null
+    find "$1" -exec stat "$opt" %d:%i {} + 2>/dev/null; true' _ "$1" "$SB_PROC" | awk '
+      NF > 1 { sub("/.*", "", $2); uses[$1] = uses[$1] " " $2; next }
+      { files = 1 }
+      $1 in uses { n = split(uses[$1], p, " "); for (i = 1; i <= n; i++) if (!seen[p[i]]++) print p[i] }
+      END { exit !files }')" || die "cannot see which programs use $1. Your Homebrew did not move."
   for pid in $pids; do
     users="${users}${users:+, }$(cat "$SB_PROC/$pid/comm" 2>/dev/null || echo unknown) (process $pid)"
   done
@@ -200,7 +206,7 @@ migrate_prefix() {
   # backing dir and `mv`-ing it. This handles both the bind-mount and
   # plain-dir foreign cases with one code path and is easier to audit.
   local mnt="$SB_PREFIX_MOUNT" store="$SB_PREFIX_STORE"
-  local old="${mnt}/.linuxbrew" new="${store}/.linuxbrew.synobrew-new" aside pass
+  local old="${mnt}/.linuxbrew" new="${store}/.linuxbrew.synobrew-new" aside dir real pass
   aside="${old}.synobrew-old-${SB_EPOCH}"
   if command -v "$SB_PGREP" >/dev/null 2>&1; then
     "$SB_PGREP" -x brew >/dev/null 2>&1 && die "a 'brew' process is running; stop it and retry."
@@ -215,31 +221,39 @@ migrate_prefix() {
   # (and dev:inode can't tell "is a mount" for a bind on the same fs). Checked
   # BEFORE copying anything. NOTE: a mounted PARENT (e.g. /home) is normal on DSM
   # and is deliberately NOT treated as an error — only a mount at the prefix is.
-  if sb_is_mounted "$mnt" "$SB_PROC_MOUNTS"; then
-    die "a foreign filesystem is mounted at ${mnt}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${mnt}; your data stays at its source) and re-run."
-  fi
+  for dir in "$mnt" "$old"; do
+    if sb_is_mounted "$dir" "$SB_PROC_MOUNTS"; then
+      die "a foreign filesystem is mounted at ${dir}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${dir}; your data stays at its source) and re-run."
+    fi
+  done
   [ ! -e "${store}/.linuxbrew" ] || die "target store ${store}/.linuxbrew already exists; move it aside and retry (never clobbered)."
   log "migrating existing prefix into ${store} (a DSM snapshot first is recommended)."
   # The copy has its own name until it is complete, and the next run goes on with it.
   # The second pass is short. It gets what changed during the first one.
+  real="$(cd "$old" && pwd -P)"
   for pass in 1 2; do
-    stop_if_in_use "$(cd "$old" && pwd -P)"
+    stop_if_in_use "$real"
     run mkdir -p "$new"
     # -aH (not -aHAX): a Linuxbrew prefix needs ownership/mode/hardlinks preserved,
     # not POSIX ACLs/xattrs — and DSM's stock rsync may lack -A/-X support.
-    run "$SB_RSYNC" -aH --numeric-ids --delete "${old}/" "${new}/" \
+    # With sudo, because only root can read the files of a service and keep their owner.
+    run "$SB_SUDO" "$SB_RSYNC" -aH --numeric-ids --delete "${old}/" "${new}/" \
       || die "copy ${pass} of 2 failed. Your Homebrew did not move. Re-run install.sh to go on."
   done
+  stop_if_in_use "$real"
   $DRY_RUN || [ -x "${new}/bin/brew" ] || die "migration copy failed: no brew at ${new}/bin/brew"
   run mv "$new" "${store}/.linuxbrew"
+  # Now the copy must be on the disk: after a power cut, the rename below can be there and
+  # the content of the new files not.
+  run sync
   # The prefix is a plain directory (we refused above if it were a mount). Move it aside; it
   # stays HIDDEN beneath the bind mount restore.sh adds. With sudo, because the installer of
   # Homebrew leaves the folder around it to root.
   if ! run "$SB_SUDO" mv "$old" "$aside"; then
-    mv "${store}/.linuxbrew" "$new"
+    mv "${store}/.linuxbrew" "$new" || true
     die "cannot rename ${old}. Your Homebrew did not move. Re-run install.sh to go on."
   fi
-  log "old prefix moved to ${aside}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${aside} (then reboot or re-run install.sh)."
+  log "old prefix moved to ${aside}."
 }
 
 install_persistence() {
@@ -471,7 +485,11 @@ main() {
 
   sudo_keepalive
   [ "$state" = "foreign-backing" ] && migrate_prefix
-  apply_shims
+  apply_shims || die "the changes as root failed (see above). Until they succeed, Homebrew can be missing at ${SB_PREFIX_MOUNT}. Keep this session open, repair the cause, and re-run install.sh."
+  if [ "$state" = foreign-backing ]; then
+    local aside="${SB_PREFIX_MOUNT}/.linuxbrew.synobrew-old-${SB_EPOCH}"
+    log "the old prefix ${aside} is now HIDDEN beneath the new bind mount. To remove it later: sudo umount ${SB_PREFIX_MOUNT} && sudo rm -rf ${aside} (then reboot or re-run install.sh)."
+  fi
   install_persistence
   maybe_install_brew
   persist_shellenv

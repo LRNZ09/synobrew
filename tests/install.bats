@@ -16,6 +16,7 @@ setup() {
   export SB_PREFIX_STORE="$SANDBOX/store"
   export SB_BREW="$SANDBOX/no-such-brew"
   export SB_LDD="$SANDBOX/ldd" SB_OSRELEASE="$SANDBOX/os-release"   # a dry run reads them too
+  export SB_PROC="$SANDBOX/proc"; mkdir "$SB_PROC"   # no programs, unless a test adds one with _program
   export SB_KEEPALIVE_INTERVAL=1   # keep the sudo keep-alive's orphaned sleep short so bats doesn't block on it
   # Pin shell + git detection so persist_shellenv is hermetic (never reads the host's
   # $SHELL, parent process, or git).
@@ -161,14 +162,16 @@ SH
 # real /home/linuxbrew, no real brew).
 _old_prefix() {
   # A Homebrew that is a plain folder at the prefix, thus one that synobrew moves.
-  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin"
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin" "$SB_PREFIX_MOUNT/.linuxbrew/var/db"
   printf "#!/bin/sh\necho brew\n" > "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"; chmod +x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
 }
 
 _program() {
   # $1 process id, $2 name, $3 the link in its /proc folder that leads into the old prefix
+  # It leads there by another path, as in a container or when /home is a bind mount.
   mkdir -p "$SB_PROC/$1/fd"; echo "$2" > "$SB_PROC/$1/comm"
-  ln -s "$(cd "$SB_PREFIX_MOUNT/.linuxbrew" && pwd -P)/var/db" "$SB_PROC/$1/$3"
+  ln -sfn "$SB_PREFIX_MOUNT/.linuxbrew" "$SANDBOX/other-path"
+  ln -s "$SANDBOX/other-path/var/db" "$SB_PROC/$1/$3"
 }
 
 _full_sandbox_env() {
@@ -249,7 +252,6 @@ SH
   # Empty /proc/mounts by default: nothing is mounted, so migrate never refuses.
   # The "foreign mount at the prefix" test overrides this with a populated file.
   : > "$SANDBOX/proc-mounts"; export SB_PROC_MOUNTS="$SANDBOX/proc-mounts"
-  export SB_PROC="$SANDBOX/proc"             # no programs, unless a test adds one with _program
 }
 
 @test "fresh install (dry-run) reports all planned actions" {
@@ -532,6 +534,7 @@ SH
   [ "$status" -eq 0 ]
   [ "$(cut -d' ' -f1 "$MOUNT_LOG" | tr '\n' ' ')" = "RSYNC RSYNC MOUNT " ]
   [ "$(grep -c '^RSYNC -aH --numeric-ids --delete ' "$MOUNT_LOG")" = 2 ]
+  [ "$(grep -c "^$SANDBOX/rsync-log " "$SANDBOX/sudo.log")" = 2 ]   # only root can read and keep the files of a service
 }
 
 @test "migrate stops before the copy while a program can write in the old prefix, and names it" {
@@ -545,28 +548,33 @@ SH
     [[ "$output" == *"my-database (process 123)"* ]]
     [ ! -e "$SB_PREFIX_STORE" ]
     [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
-    rm -r "$SB_PROC"
+    rm -r "$SB_PROC/123"
   done
 }
 
 @test "migrate asks through sudo which programs use the old prefix, because a service can have another user" {
   _full_sandbox_env
   _old_prefix
-  _program 123 my-database cwd; mv "$SB_PROC" "$SANDBOX/proc-of-root"
-  sed "s|^exec |mv '$SANDBOX/proc-of-root' '$SB_PROC' 2>/dev/null; &|" "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
+  _program 123 my-database cwd; mv "$SB_PROC/123" "$SANDBOX/123"
+  sed "s|^exec |mv '$SANDBOX/123' '$SB_PROC/123' 2>/dev/null; &|" "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
   SB_SUDO="$SANDBOX/sudo2" run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 1 ]
   [[ "$output" == *"my-database (process 123)"* ]]
+  [ ! -e "$SB_PREFIX_STORE" ]
 }
 
 @test "migrate stops when it cannot see which programs use the old prefix" {
   _full_sandbox_env
   _old_prefix
   sed 's|^exec |[ "$1" = sh ] \&\& exit 1; &|' "$SB_SUDO" > "$SANDBOX/sudo2"; chmod +x "$SANDBOX/sudo2"
-  SB_SUDO="$SANDBOX/sudo2" run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"cannot see which programs use"* ]]
-  [ ! -e "$SB_PREFIX_STORE" ]
+  mkdir "$SANDBOX/bin" "$SANDBOX/no-bin"; printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/find"; chmod +x "$SANDBOX/bin/find"
+  local case
+  for case in "$SANDBOX/sudo2 no-bin" "$SB_SUDO bin"; do   # sudo fails, then find fails
+    PATH="$SANDBOX/${case#* }:$PATH" SB_SUDO="${case% *}" run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot see which programs use"* ]]
+    [ ! -e "$SB_PREFIX_STORE" ]
+  done
 }
 
 @test "migrate goes on while programs only read or run from the old prefix" {
@@ -582,17 +590,21 @@ SH
   [ "$status" -eq 0 ]
 }
 
-@test "migrate stops when a program starts to write during the copy, and the next run finishes" {
+@test "migrate stops when a program starts to write during a copy, and the next run finishes" {
   _full_sandbox_env
   _old_prefix
-  _program 123 my-database cwd; mv "$SB_PROC" "$SANDBOX/proc-later"
-  printf '#!/bin/sh\n"%s" "$@"\nmv "%s" "%s"\n' "$SB_RSYNC" "$SANDBOX/proc-later" "$SB_PROC" > "$SANDBOX/rsync-slow"; chmod +x "$SANDBOX/rsync-slow"
-  SB_RSYNC="$SANDBOX/rsync-slow" run bash "$SB_ROOT/install.sh" --yes
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"my-database (process 123)"* ]]
-  [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
-  [ ! -e "$MOUNT_LOG" ]
-  rm -r "$SB_PROC"
+  local pass
+  for pass in 1 2; do
+    _program 123 my-database cwd; mv "$SB_PROC/123" "$SANDBOX/123"; rm -f "$SANDBOX/passes"
+    printf '#!/bin/sh\n"%s" "$@"; echo >> "%s/passes"\n[ $(wc -l < "%s/passes") != %s ] || mv "%s/123" "%s/123"\n' \
+      "$SB_RSYNC" "$SANDBOX" "$SANDBOX" "$pass" "$SANDBOX" "$SB_PROC" > "$SANDBOX/rsync-slow"; chmod +x "$SANDBOX/rsync-slow"
+    SB_RSYNC="$SANDBOX/rsync-slow" run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"my-database (process 123)"* ]]
+    [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
+    [ ! -e "$MOUNT_LOG" ]
+    rm -r "$SB_PROC/123"
+  done
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   [ "$(ls -A "$SB_PREFIX_STORE")" = .linuxbrew ]
@@ -605,6 +617,37 @@ SH
   SB_RSYNC="$SANDBOX/rsync-slow" run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   [ "$(cat "$SB_PREFIX_STORE/.linuxbrew/later")" = LATER ]
+}
+
+@test "migrate puts the copy on the disk before it renames the old prefix" {
+  # Without sync, a power cut leaves empty files in the store, and the old prefix is already gone.
+  _full_sandbox_env
+  _old_prefix; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\n[ -d "%s" ] && [ -d "%s" ] && : > "%s"\n' "$SB_PREFIX_MOUNT/.linuxbrew" "$SB_PREFIX_STORE/.linuxbrew" "$SANDBOX/synced" > "$SANDBOX/bin/sync"; chmod +x "$SANDBOX/bin/sync"
+  PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ -e "$SANDBOX/synced" ]
+}
+
+@test "migrate tells what to do when the mount fails, and does not offer to delete the old prefix" {
+  _full_sandbox_env
+  _old_prefix
+  SB_MOUNT=false run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Keep this session open"*"re-run install.sh"* ]]
+  [[ "$output" != *"rm -rf"* ]]
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+}
+
+@test "migrate refuses before the copy when .linuxbrew itself is a mount" {
+  _full_sandbox_env
+  _old_prefix
+  echo "/dev/x $SB_PREFIX_MOUNT/.linuxbrew ext4 rw 0 0" > "$SB_PROC_MOUNTS"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"mounted at $SB_PREFIX_MOUNT/.linuxbrew;"* ]]
+  [ ! -e "$SB_PREFIX_STORE" ]
 }
 
 @test "a dry run of the move uses no sudo and changes nothing, and it names a program that is in the way" {
