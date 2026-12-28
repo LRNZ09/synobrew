@@ -21,6 +21,7 @@ SB_LIBC="${SB_LIBC:-/usr/lib/libc.so.6}"
 SB_HOMES_DIR="${SB_HOMES_DIR:-/var/services/homes}"
 SB_MOUNT="${SB_MOUNT:-mount}"
 SB_PROC_MOUNTS="${SB_PROC_MOUNTS:-/proc/mounts}"   # injectable; migrate reads it to detect a foreign mount at the prefix (DSM has no `mountpoint`)
+SB_PROC="${SB_PROC:-/proc}"                      # injectable; migrate looks there for programs that use the old prefix
 SB_PGREP="${SB_PGREP:-pgrep}"                  # injectable; guarded (may be absent on DSM's base userland)
 SB_SUDO="${SB_SUDO:-sudo}"
 SB_UNAME_M="${SB_UNAME_M:-$(uname -m)}"
@@ -171,6 +172,25 @@ apply_shims() {
     bash "${SCRIPT_DIR}/restore.sh" $flag
 }
 
+stop_if_in_use() {
+  # Stops when a program can write in the folder $1: it has a file there open for writing, or it
+  # works there, as a database does that opens its file only to save. A program that only reads
+  # or runs from there can stay, for example the shell of the user. It asks as root, because a
+  # service can have another user.
+  local as_root="$SB_SUDO" links pids pid users=""
+  if $DRY_RUN; then as_root="env"; fi
+  # shellcheck disable=SC2016
+  links="$("$as_root" sh -c 'cd "$1" 2>/dev/null || exit 0
+    for p in [0-9]*; do ls -l "$p/cwd" "$p/fd" 2>/dev/null | sed "s/^/$p /"; done' _ "$SB_PROC")" \
+    || die "cannot see which programs use $1 (nothing moved)."
+  # A line is: <process id> l-wx------ ... <link> -> <file>. The w tells that it is open for writing.
+  pids="$(awk -v dir="$1/" '$2 ~ /^l.w/ && (at = index($0, " -> ")) && index(substr($0, at + 4) "/", dir) == 1 && !seen[$1]++ { print $1 }' <<< "$links")"
+  for pid in $pids; do
+    users="${users}${users:+, }$(cat "$SB_PROC/$pid/comm" 2>/dev/null || echo unknown) (process $pid)"
+  done
+  [ -z "$users" ] || die "these programs can write in $1: ${users}. Stop them (in a shell, leave the folder) and re-run install.sh. Your Homebrew did not move."
+}
+
 migrate_prefix() {
   # Copy the live prefix (seen through the current mount/dir) into the new store,
   # then re-point the mount. Safe: the logical path never changes.
@@ -180,6 +200,8 @@ migrate_prefix() {
   # backing dir and `mv`-ing it. This handles both the bind-mount and
   # plain-dir foreign cases with one code path and is easier to audit.
   local mnt="$SB_PREFIX_MOUNT" store="$SB_PREFIX_STORE"
+  local old="${mnt}/.linuxbrew" new="${store}/.linuxbrew.synobrew-new" aside pass
+  aside="${old}.synobrew-old-${SB_EPOCH}"
   if command -v "$SB_PGREP" >/dev/null 2>&1; then
     "$SB_PGREP" -x brew >/dev/null 2>&1 && die "a 'brew' process is running; stop it and retry."
   else
@@ -198,19 +220,26 @@ migrate_prefix() {
   fi
   [ ! -e "${store}/.linuxbrew" ] || die "target store ${store}/.linuxbrew already exists; move it aside and retry (never clobbered)."
   log "migrating existing prefix into ${store} (a DSM snapshot first is recommended)."
-  run mkdir -p "${store}/.linuxbrew"
-  # -aH (not -aHAX): a Linuxbrew prefix needs ownership/mode/hardlinks preserved,
-  # not POSIX ACLs/xattrs — and DSM's stock rsync may lack -A/-X support.
-  run "$SB_RSYNC" -aH --numeric-ids "${mnt}/.linuxbrew/" "${store}/.linuxbrew/"
-  if ! $DRY_RUN; then
-    [ -x "${store}/.linuxbrew/bin/brew" ] || die "migration copy failed: no brew at ${store}/.linuxbrew/bin/brew"
+  # The copy has its own name until it is complete, and the next run goes on with it.
+  # The second pass is short. It gets what changed during the first one.
+  for pass in 1 2; do
+    stop_if_in_use "$(cd "$old" && pwd -P)"
+    run mkdir -p "$new"
+    # -aH (not -aHAX): a Linuxbrew prefix needs ownership/mode/hardlinks preserved,
+    # not POSIX ACLs/xattrs — and DSM's stock rsync may lack -A/-X support.
+    run "$SB_RSYNC" -aH --numeric-ids --delete "${old}/" "${new}/" \
+      || die "copy ${pass} of 2 failed. Your Homebrew did not move. Re-run install.sh to go on."
+  done
+  $DRY_RUN || [ -x "${new}/bin/brew" ] || die "migration copy failed: no brew at ${new}/bin/brew"
+  run mv "$new" "${store}/.linuxbrew"
+  # The prefix is a plain directory (we refused above if it were a mount). Move it aside; it
+  # stays HIDDEN beneath the bind mount restore.sh adds. With sudo, because the installer of
+  # Homebrew leaves the folder around it to root.
+  if ! run "$SB_SUDO" mv "$old" "$aside"; then
+    mv "${store}/.linuxbrew" "$new"
+    die "cannot rename ${old}. Your Homebrew did not move. Re-run install.sh to go on."
   fi
-  # The prefix is a plain directory (we refused above if it were a mount), so move
-  # the old prefix aside; it stays HIDDEN beneath the bind mount restore.sh adds.
-  if [ -d "${mnt}/.linuxbrew" ]; then
-    run mv "${mnt}/.linuxbrew" "${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}"
-    log "old prefix moved to ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${mnt}/.linuxbrew.synobrew-old-${SB_EPOCH} (then reboot or re-run install.sh)."
-  fi
+  log "old prefix moved to ${aside}; it will be HIDDEN beneath the new bind mount. To remove it later: sudo umount ${mnt} && sudo rm -rf ${aside} (then reboot or re-run install.sh)."
 }
 
 install_persistence() {
