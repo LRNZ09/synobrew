@@ -303,7 +303,7 @@ SH
 
 @test "the printed boot command mounts the store when the complete line is pasted" {
   _full_sandbox_env
-  export SB_PREFIX_STORE="$SANDBOX/homes of users/store"
+  export SB_PREFIX_STORE="$SANDBOX/homes of o'brien/store"
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
   local line; line="$(grep 'mount -o bind' <<< "$output")"

@@ -280,6 +280,7 @@ install_persistence() {
 print_boot_task_instructions() {
   # $1: physical absolute prefix-store path to bind-mount at boot.
   # The command has no "synobrew:" in front, because users paste the complete line.
+  local quote="'\\''" store; store="${1//\'/$quote}"   # a quote in the path must not end the quotes around it
   cat >&2 <<EOF
 synobrew: ---------------------------------------------------------------
 synobrew: ONE MANUAL STEP — make the mount survive reboots:
@@ -287,7 +288,7 @@ synobrew:   DSM > Control Panel > Task Scheduler > Create > Triggered Task
 synobrew:   > User-defined script.  User: root.  Event: Boot-up.
 synobrew:   Run command (paste the complete next line):
 
-mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${1}' ${SB_PREFIX_MOUNT}
+mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${store}' ${SB_PREFIX_MOUNT}
 
 synobrew:   You have this task already? Its command must start with "mkdir". Correct it if not.
 synobrew: ---------------------------------------------------------------
