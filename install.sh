@@ -391,11 +391,10 @@ persist_shellenv() {
   for sh in "${shells[@]}"; do
     rc="$(sb_rc_file "$sh" "$SB_HOME")"
     # Build the managed block. HOMEBREW_TEMP keeps Homebrew's large temp writes off
-    # DSM's ~2.4 GB system partition; HOMEBREW_NO_SANDBOX_LINUX=1 silences the
-    # rootless-sandbox warning DSM kernels can't satisfy (see README).
+    # DSM's ~2.4 GB system partition. Not HOMEBREW_NO_SANDBOX_LINUX, as older versions did:
+    # Homebrew 7 deprecated it, and a later release stops with an error when it is set.
     local -a block=("$(sb_shellenv_line "$sh" "$brew_bin")")
     block+=("$(sb_env_line "$sh" HOMEBREW_TEMP "$SB_HOME/tmp")")
-    block+=("$(sb_env_line "$sh" HOMEBREW_NO_SANDBOX_LINUX 1)")
     if $set_git_path; then
       block+=("$(sb_env_line "$sh" HOMEBREW_GIT_PATH "$git_path")")
     fi
@@ -415,15 +414,15 @@ verify_and_summary() {
   # Deliberately NOT running `brew doctor` here: at install time the shellenv is
   # written but not yet sourced, so doctor emits PATH/"bin not found" warnings that
   # vanish in a fresh shell; and on DSM it always reports the Tier-2 (old glibc) and
-  # rootless-Bubblewrap-sandbox notes. Framing those as expected beats ending on a
+  # missing-sandbox notes. Framing those as expected beats ending on a
   # wall of alarming-but-benign red.
   cat >&2 <<EOF
 synobrew: ---------------------------------------------------------------
 synobrew: NEXT: open a new shell (or source your rc) so 'brew' is on PATH.
 synobrew: These are EXPECTED on Synology — not errors:
 synobrew:   - "Tier 2" / "glibc too old": Homebrew installs its own glibc (a bottle). Normal on DSM.
-synobrew:   - "Bubblewrap cannot create a rootless sandbox": DSM kernels can't; we set
-synobrew:     HOMEBREW_NO_SANDBOX_LINUX=1 to quiet it. Ignore brew's sysctl advice (Debian/Ubuntu-only).
+synobrew:   - "Sandbox unavailable: ... without sandboxing": DSM kernels are too old for Homebrew's
+synobrew:     sandbox (Landlock). Homebrew works without it. Ignore the advice to upgrade the kernel.
 synobrew:   - PATH / "bin not found" warnings: clear once a new shell sources your rc.
 synobrew: For a real health check, run 'brew doctor' yourself in a fresh shell.
 synobrew: ---------------------------------------------------------------
