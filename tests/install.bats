@@ -484,11 +484,12 @@ SH
   done
 }
 
-@test "install.sh finds the foreign mount also when /home is a symlink" {
+@test "install.sh finds the foreign mount also when /home is a symlink, with a space in the real path" {
   _full_sandbox_env
-  mkdir -p "$SANDBOX/volume1/homes/linuxbrew"; ln -s volume1/homes "$SANDBOX/home-link"
+  mkdir -p "$SANDBOX/volume1/my homes/linuxbrew"; ln -s "volume1/my homes" "$SANDBOX/home-link"
   export SB_PREFIX_MOUNT="$SANDBOX/home-link/linuxbrew"
-  echo "/dev/x $(cd "$SB_PREFIX_MOUNT" && pwd -P) ext4 rw 0 0" > "$SB_PROC_MOUNTS"   # /proc/mounts has the real path
+  local real; real="$(cd "$SB_PREFIX_MOUNT" && pwd -P)"
+  printf '/dev/x %s ext4 rw 0 0\n' "${real/ /\\040}" > "$SB_PROC_MOUNTS"   # /proc/mounts has the real path, and writes a space as \040
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 1 ]
   [[ "$output" == *"foreign filesystem is mounted at"* ]]
@@ -524,6 +525,20 @@ SH
   mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew"
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 0 ]
+}
+
+@test "install.sh stops before any change when it cannot look into the prefix" {
+  _full_sandbox_env
+  mkdir -p "$SB_PREFIX_MOUNT"; echo photo > "$SB_PREFIX_MOUNT/data"
+  local mode
+  for mode in 000 100 400; do   # closed, no list, no way in
+    chmod "$mode" "$SB_PREFIX_MOUNT"
+    run bash "$SB_ROOT/install.sh" --yes
+    chmod 755 "$SB_PREFIX_MOUNT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot look into $SB_PREFIX_MOUNT"* ]]
+    [ ! -e "$SANDBOX/sudo.log" ]
+  done
 }
 
 @test "migrate proceeds when the PARENT is mounted but the prefix itself is not (normal DSM)" {

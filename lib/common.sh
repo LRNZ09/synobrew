@@ -121,6 +121,7 @@ sb_is_mounted() {
   local path="${1:-}" real mounts="${2:-/proc/mounts}"
   [ -n "$path" ] && [ -r "$mounts" ] || return 1
   # It lists real paths, and $1 can lead through a symlink, for example /home -> /volume1/homes.
+  # It writes a space as \040.
   real="$(cd "$path" 2>/dev/null && pwd -P)" || real="$path"
-  awk -v p="$path" -v r="$real" '$2 == p || $2 == r { f = 1 } END { exit f ? 0 : 1 }' "$mounts"
+  awk -v p="$path" -v r="$real" '{ gsub(/\\040/, " ", $2) } $2 == p || $2 == r { f = 1 } END { exit f ? 0 : 1 }' "$mounts"
 }

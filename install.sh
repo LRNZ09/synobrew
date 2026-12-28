@@ -141,6 +141,9 @@ refuse_hidden_data() {
   # /home) is normal on DSM and is deliberately NOT treated as an error.
   if sb_same_dir "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"; then return; fi
   local dir old="${SB_PREFIX_MOUNT}/.linuxbrew"
+  if [ -d "$SB_PREFIX_MOUNT" ] && { [ ! -r "$SB_PREFIX_MOUNT" ] || [ ! -x "$SB_PREFIX_MOUNT" ]; }; then
+    die "synobrew cannot look into ${SB_PREFIX_MOUNT}, and its mount would hide what is in it. Look with: sudo ls -A ${SB_PREFIX_MOUNT}. If nobody uses it, unmount it or move it aside, and re-run."
+  fi
   for dir in "$SB_PREFIX_MOUNT" "$old"; do
     if sb_is_mounted "$dir" "$SB_PROC_MOUNTS"; then
       die "a foreign filesystem is mounted at ${dir}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${dir}; your data stays at its source) and re-run."
