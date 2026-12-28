@@ -58,6 +58,8 @@ root at boot. It only re-creates the bind mount.
 ## After reboots vs after DSM updates
 
 - **Reboot:** the boot task re-creates the mount automatically (the `ldd`/`os-release` shims persist across reboots).
+  If Homebrew is gone after a reboot, look at the command in the task. It must start with
+  `mkdir`. Older versions of synobrew printed `synobrew:` in front of it, and that fails.
 - **DSM update:** a major update can wipe `/etc`, `/usr/bin`, and even the Task
   Scheduler entry. If Homebrew looks broken after an update, just re-run
   `./install.sh` — it is idempotent and repairs whatever is missing.

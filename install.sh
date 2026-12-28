@@ -250,13 +250,16 @@ install_persistence() {
 
 print_boot_task_instructions() {
   # $1: physical absolute prefix-store path to bind-mount at boot.
+  # The command has no "synobrew:" in front, because users paste the complete line.
   cat >&2 <<EOF
 synobrew: ---------------------------------------------------------------
 synobrew: ONE MANUAL STEP — make the mount survive reboots:
 synobrew:   DSM > Control Panel > Task Scheduler > Create > Triggered Task
 synobrew:   > User-defined script.  User: root.  Event: Boot-up.
-synobrew:   Run command (paste exactly):
-synobrew:     mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${1}' ${SB_PREFIX_MOUNT}
+synobrew:   Run command (paste the complete next line):
+
+mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${1}' ${SB_PREFIX_MOUNT}
+
 synobrew: ---------------------------------------------------------------
 synobrew: (The command lives in DSM's root-only config — no script under your home
 synobrew:  runs as root. After a DSM *update*, re-run this installer to restore the shims.)

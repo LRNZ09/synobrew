@@ -234,6 +234,20 @@ SH
   grep -q 'HOMEBREW_TEMP' "$SB_HOME/.profile"
 }
 
+@test "the printed boot command mounts the store when the complete line is pasted" {
+  _full_sandbox_env
+  export SB_PREFIX_STORE="$SANDBOX/homes of users/store"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  local line; line="$(grep 'mount -o bind' <<< "$output")"
+  # After a restart the mount is gone. The Task Scheduler then runs what the user pasted.
+  rm -r "$SB_PREFIX_MOUNT"; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s|" "$@" > "%s"\n' "$SANDBOX/args" > "$SANDBOX/bin/mount"; chmod +x "$SANDBOX/bin/mount"
+  PATH="$SANDBOX/bin:$PATH" sh -c "$line"
+  [ "$(cat "$SANDBOX/args")" = "-o|bind|$(cd "$SB_PREFIX_STORE" && pwd -P)|$SB_PREFIX_MOUNT|" ]
+  [ -d "$SB_PREFIX_MOUNT" ]
+}
+
 @test "fresh install aborts (no silent success) if the Homebrew installer fetch fails" {
   _full_sandbox_env
   printf '#!/bin/sh\nexit 22\n' > "$SANDBOX/curl-fail"; chmod +x "$SANDBOX/curl-fail"
