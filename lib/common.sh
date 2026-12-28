@@ -108,6 +108,12 @@ sb_dev_inode() {
   stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null || true
 }
 
+sb_same_dir() {
+  # Returns 0 iff $1 and $2 exist and are the same folder, for example through a bind mount.
+  local di; di="$(sb_dev_inode "$1")"
+  [ -n "$di" ] && [ "$di" = "$(sb_dev_inode "$2")" ]
+}
+
 sb_is_mounted() {
   # $1 path, $2 mounts file (default /proc/mounts). Returns 0 iff $1 is a mount
   # point (field 2) in that file. Uses /proc/mounts because DSM's busybox has no

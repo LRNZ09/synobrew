@@ -141,10 +141,7 @@ detect_state() {
   # same directory) and works for bind mounts even on DSM's busybox userland,
   # which may not provide a working `mountpoint` — the old mountpoint-based check
   # reported "not mounted" on DSM and re-triggered migration on every re-run.
-  local mount_di store_di
-  mount_di="$(sb_dev_inode "$SB_PREFIX_MOUNT")"
-  store_di="$(sb_dev_inode "$SB_PREFIX_STORE")"
-  if [ -n "$mount_di" ] && [ "$mount_di" = "$store_di" ]; then same=1; fi
+  if sb_same_dir "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"; then same=1; fi
   # Foreign-prefix probe uses the injectable SB_BREW (not a bare `command -v
   # brew`) so tests can neutralize it (SB_BREW=$SANDBOX/no-such-brew); hosts
   # that already have Homebrew on PATH would otherwise flip fresh -> foreign-prefix.
