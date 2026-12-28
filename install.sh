@@ -153,6 +153,10 @@ refuse_hidden_data() {
   if { [ -e "$old" ] || [ -L "$old" ]; } && [ ! -x "${old}/bin/brew" ] && [ -n "$(ls -A "$old" 2>&1)" ]; then
     die "${old} is there, but ${old}/bin/brew is missing or cannot run. synobrew would hide what is in it. Repair that Homebrew, or move it aside (sudo mv ${old} ${old}.old), and re-run."
   fi
+  # The slash: the prefix can be a symlink. An older copy of a move (.linuxbrew.synobrew-old-*) is ours.
+  if [ -n "$(find "${SB_PREFIX_MOUNT}/" -mindepth 1 -maxdepth 1 ! -name '.linuxbrew*' 2>/dev/null)" ]; then
+    warn "the mount of synobrew will hide other files in ${SB_PREFIX_MOUNT}. They stay on the disk. Look with: ls -A ${SB_PREFIX_MOUNT}. If you need them, stop now and move them to another folder."
+  fi
 }
 
 detect_state() {
@@ -280,6 +284,7 @@ install_persistence() {
 print_boot_task_instructions() {
   # $1: physical absolute prefix-store path to bind-mount at boot.
   # The command has no "synobrew:" in front, because users paste the complete line.
+  local quote="'\\''" store; store="${1//\'/$quote}"   # a quote in the path must not end the quotes around it
   cat >&2 <<EOF
 synobrew: ---------------------------------------------------------------
 synobrew: ONE MANUAL STEP — make the mount survive reboots:
@@ -287,7 +292,7 @@ synobrew:   DSM > Control Panel > Task Scheduler > Create > Triggered Task
 synobrew:   > User-defined script.  User: root.  Event: Boot-up.
 synobrew:   Run command (paste the complete next line):
 
-mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${1}' ${SB_PREFIX_MOUNT}
+mkdir -p ${SB_PREFIX_MOUNT} && mount -o bind '${store}' ${SB_PREFIX_MOUNT}
 
 synobrew:   You have this task already? Its command must start with "mkdir". Correct it if not.
 synobrew: ---------------------------------------------------------------
