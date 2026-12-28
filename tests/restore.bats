@@ -109,25 +109,27 @@ teardown() { rm -rf "$SANDBOX"; }
 
 @test "restore.sh backs up each original that it replaces, also a second one" {
   # An earlier original already has a backup. Then a DSM update puts new files there.
+  # They only mention synobrew, which does not make them shims.
   local f
-  for f in "$SB_LDD" "$SB_OSRELEASE"; do echo FIRST > "$f.synobrew.bak-100"; echo SECOND > "$f"; done
+  for f in "$SB_LDD" "$SB_OSRELEASE"; do echo FIRST > "$f.synobrew.bak-100"; echo "# SECOND, not from synobrew" > "$f"; done
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]
   for f in "$SB_LDD" "$SB_OSRELEASE"; do
     grep -q '^# synobrew .* shim' "$f"
-    [ "$(cat "$f".synobrew.bak-*)" = "$(printf 'FIRST\nSECOND')" ]
+    [ "$(cat "$f".synobrew.bak-*)" = "$(printf 'FIRST\n# SECOND, not from synobrew')" ]
   done
   run bash "$SB_ROOT/restore.sh"                                # no backup of a shim
   [ "$(ls "$SANDBOX" | grep -c 'synobrew\.bak-')" -eq 4 ]
 }
 
-@test "restore.sh stops when a backup fails, and the original stays" {
-  echo ORIGINAL > "$SB_OSRELEASE"
-  mkdir "$SANDBOX/bin"; printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/cp"; chmod +x "$SANDBOX/bin/cp"
+@test "restore.sh stops when a backup fails, and keeps only the original" {
+  # As on a full disk: cp leaves a part of the copy. It must not look like a backup later.
+  echo ORIGINAL > "$SB_OSRELEASE"; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\nfor last; do :; done; echo PART > "$last"; exit 1\n' > "$SANDBOX/bin/cp"; chmod +x "$SANDBOX/bin/cp"
   PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/restore.sh"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"cannot back up"* ]]
-  [ "$(cat "$SB_OSRELEASE")" = ORIGINAL ]
+  [[ "$output" == *"cannot back up $SB_OSRELEASE"* ]]
+  [ "$(cat "$SB_OSRELEASE"*)" = ORIGINAL ]
 }
 
 @test "restore.sh stops without the values from install.sh and mounts nothing" {
@@ -177,11 +179,37 @@ teardown() { rm -rf "$SANDBOX"; }
   done
 }
 
-@test "restore.sh stops and changes nothing when it cannot write a system file" {
-  mkdir "$SANDBOX/etc"; export SB_OSRELEASE="$SANDBOX/etc/os-release"
-  printf 'ORIGINAL\n' > "$SB_OSRELEASE"; chmod 555 "$SANDBOX/etc"
-  run bash "$SB_ROOT/restore.sh"
-  chmod 755 "$SANDBOX/etc"
+@test "restore.sh stops when it cannot rename a shim into place, and the original stays" {
+  echo ORIGINAL > "$SB_OSRELEASE"; touch "$SB_OSRELEASE.synobrew.bak-100"; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\n[ "$3" != "%s" ] && exec /bin/mv "$@"\nexit 1\n' "$SB_OSRELEASE" > "$SANDBOX/bin/mv"; chmod +x "$SANDBOX/bin/mv"
+  PATH="$SANDBOX/bin:$PATH" run bash "$SB_ROOT/restore.sh"
   [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot write $SB_OSRELEASE"* ]]
   [ "$(cat "$SB_OSRELEASE")" = ORIGINAL ]
+  [ -z "$(ls "$SANDBOX" | grep 'synobrew\.tmp\.')" ]
+}
+
+@test "restore.sh keeps the old shim complete when the disk is full" {
+  # A size limit of 0 for files makes each write fail, as a full disk does.
+  printf '# synobrew os-release shim\nold\n' > "$SB_OSRELEASE"; cp "$SB_OSRELEASE" "$SANDBOX/before"
+  printf '#!/bin/sh\necho 2.36\n' > "$SB_LDD"; chmod +x "$SB_LDD"
+  SB_MOUNT=true run bash -c 'trap "" XFSZ; ulimit -f 0; exec bash "$1"' _ "$SB_ROOT/restore.sh"
+  [ "$status" -ne 0 ]
+  cmp "$SANDBOX/before" "$SB_OSRELEASE"
+  [ -z "$(ls "$SANDBOX" | grep 'synobrew\.tmp\.')" ]
+}
+
+@test "restore.sh backs up a link that leads nowhere" {
+  ln -s no-such-file "$SB_OSRELEASE"
+  run bash "$SB_ROOT/restore.sh"
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$SB_OSRELEASE".synobrew.bak-*)" = no-such-file ]
+}
+
+@test "restore.sh repairs the mode of a shim, but not in a dry run" {
+  bash "$SB_ROOT/restore.sh"; chmod 600 "$SB_OSRELEASE"
+  bash "$SB_ROOT/restore.sh" --dry-run
+  [ "$(ls -l "$SB_OSRELEASE" | cut -c1-10)" = -rw------- ]
+  bash "$SB_ROOT/restore.sh"
+  [ "$(ls -l "$SB_OSRELEASE" | cut -c1-10)" = -rw-r--r-- ]
 }

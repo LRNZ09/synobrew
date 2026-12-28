@@ -159,7 +159,7 @@ SB_EPOCH="${SB_EPOCH:-$(date +%s)}"
 SB_KEEPALIVE_INTERVAL="${SB_KEEPALIVE_INTERVAL:-50}"
 
 apply_shims() {
-  # A dry run starts the preview of restore.sh, which only reads and needs no root.
+  # A dry run starts the preview of restore.sh as the user. It only reads.
   local as_root="$SB_SUDO" flag=""
   if $DRY_RUN; then as_root=env flag="--dry-run"; fi
   # Pass SB_* through sudo via `sudo env ...`: sudo's default env_reset would

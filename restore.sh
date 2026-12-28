@@ -63,7 +63,8 @@ write_shim() {
     fi
   elif [ -e "$1" ] || [ -L "$1" ]; then
     local bak; bak="$(sb_bak_name "$1" "$(date +%s)")"
-    run cp -a "$1" "$bak" || die "cannot back up $1 (not changed)."
+    # A part of a copy must not stay: it looks like a backup, and somebody can move it back.
+    run cp -a "$1" "$bak" || { rm -f "$bak"; die "cannot back up $1 (not changed)."; }
     $DRY_RUN || log "backed up $1 -> $bak"
   fi
   if $DRY_RUN; then printf '[dry-run] write shim -> %s\n' "$1" >&2; return; fi

@@ -15,6 +15,7 @@ setup() {
   export SB_PREFIX_MOUNT="$SANDBOX/home_linuxbrew"
   export SB_PREFIX_STORE="$SANDBOX/store"
   export SB_BREW="$SANDBOX/no-such-brew"
+  export SB_LDD="$SANDBOX/ldd" SB_OSRELEASE="$SANDBOX/os-release"   # a dry run reads them too
   export SB_KEEPALIVE_INTERVAL=1   # keep the sudo keep-alive's orphaned sleep short so bats doesn't block on it
   # Pin shell + git detection so persist_shellenv is hermetic (never reads the host's
   # $SHELL, parent process, or git).
@@ -136,8 +137,6 @@ SH
 _full_sandbox_env() {
   export SB_PREFIX_MOUNT="$SANDBOX/home_linuxbrew"
   export SB_PREFIX_STORE="$SANDBOX/store"
-  export SB_LDD="$SANDBOX/ldd"
-  export SB_OSRELEASE="$SANDBOX/os-release"
   export SB_LIBC="/no/libc"
   export SB_BREW="$SANDBOX/no-such-brew"      # nothing "elsewhere" unless a test sets it
   # SHELL / SB_PARENT_COMM / SB_GIT (a new-enough git stub) are pinned in setup().
