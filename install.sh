@@ -153,6 +153,10 @@ refuse_hidden_data() {
   if { [ -e "$old" ] || [ -L "$old" ]; } && [ ! -x "${old}/bin/brew" ] && [ -n "$(ls -A "$old" 2>&1)" ]; then
     die "${old} is there, but ${old}/bin/brew is missing or cannot run. synobrew would hide what is in it. Repair that Homebrew, or move it aside (sudo mv ${old} ${old}.old), and re-run."
   fi
+  # The slash: the prefix can be a symlink. An older copy of a move (.linuxbrew.synobrew-old-*) is ours.
+  if [ -n "$(find "${SB_PREFIX_MOUNT}/" -mindepth 1 -maxdepth 1 ! -name '.linuxbrew*' 2>/dev/null)" ]; then
+    warn "the mount of synobrew will hide other files in ${SB_PREFIX_MOUNT}. They stay on the disk. Look with: ls -A ${SB_PREFIX_MOUNT}. If you need them, stop now and move them to another folder."
+  fi
 }
 
 detect_state() {

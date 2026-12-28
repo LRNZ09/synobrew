@@ -527,6 +527,17 @@ SH
   [ "$status" -eq 0 ]
 }
 
+@test "install.sh says so before its mount hides other files at the prefix" {
+  _full_sandbox_env
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew.synobrew-old-1"   # synobrew hides the old copy of a move on purpose
+  run bash "$SB_ROOT/install.sh" <<< n
+  [[ "$output" != *"will hide"* ]]
+  echo photo > "$SB_PREFIX_MOUNT/photo"
+  run bash "$SB_ROOT/install.sh" <<< n
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"will hide other files in $SB_PREFIX_MOUNT"*"aborted by user"* ]]
+}
+
 @test "install.sh stops before any change when it cannot look into the prefix" {
   _full_sandbox_env
   mkdir -p "$SB_PREFIX_MOUNT"; echo photo > "$SB_PREFIX_MOUNT/data"
