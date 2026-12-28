@@ -133,6 +133,21 @@ EOF
   fi
 }
 
+refuse_hidden_data() {
+  # Stops before any change when the mount of the store would hide something that is not
+  # synobrew's own: an old whole-homes bind, another disk or share, a mount of a different
+  # store. synobrew does not unmount it, because that could drop a live share. Detected via
+  # /proc/mounts because DSM's busybox ships no `mountpoint`. NOTE: a mounted PARENT (e.g.
+  # /home) is normal on DSM and is deliberately NOT treated as an error.
+  if sb_same_dir "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"; then return; fi
+  local dir
+  for dir in "$SB_PREFIX_MOUNT" "${SB_PREFIX_MOUNT}/.linuxbrew"; do
+    if sb_is_mounted "$dir" "$SB_PROC_MOUNTS"; then
+      die "a foreign filesystem is mounted at ${dir}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${dir}; your data stays at its source) and re-run."
+    fi
+  done
+}
+
 detect_state() {
   local brew_std=0 same=0 elsewhere=0
   [ -x "${SB_PREFIX_MOUNT}/.linuxbrew/bin/brew" ] && brew_std=1
@@ -203,26 +218,13 @@ migrate_prefix() {
   # backing dir and `mv`-ing it. This handles both the bind-mount and
   # plain-dir foreign cases with one code path and is easier to audit.
   local mnt="$SB_PREFIX_MOUNT" store="$SB_PREFIX_STORE"
-  local old="${mnt}/.linuxbrew" new="${store}/.linuxbrew.synobrew-new" aside dir real pass
+  local old="${mnt}/.linuxbrew" new="${store}/.linuxbrew.synobrew-new" aside real pass
   aside="${old}.synobrew-old-${SB_EPOCH}"
   if command -v "$SB_PGREP" >/dev/null 2>&1; then
     "$SB_PGREP" -x brew >/dev/null 2>&1 && die "a 'brew' process is running; stop it and retry."
   else
     warn "cannot check for a running brew ($SB_PGREP unavailable); ensure no 'brew' process is active before continuing."
   fi
-  # In the foreign-backing state the prefix is NOT our store, so any filesystem
-  # currently mounted at the prefix is foreign — an old whole-homes bind, a prior
-  # synobrew mount at a different store, etc. Auto-unmounting an unknown mount is
-  # unsafe (it could drop a live share), so refuse with instructions instead of
-  # guessing. Detected via /proc/mounts because DSM's busybox ships no `mountpoint`
-  # (and dev:inode can't tell "is a mount" for a bind on the same fs). Checked
-  # BEFORE copying anything. NOTE: a mounted PARENT (e.g. /home) is normal on DSM
-  # and is deliberately NOT treated as an error — only a mount at the prefix is.
-  for dir in "$mnt" "$old"; do
-    if sb_is_mounted "$dir" "$SB_PROC_MOUNTS"; then
-      die "a foreign filesystem is mounted at ${dir}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${dir}; your data stays at its source) and re-run."
-    fi
-  done
   [ ! -e "${store}/.linuxbrew" ] || die "target store ${store}/.linuxbrew already exists; move it aside and retry (never clobbered)."
   log "migrating existing prefix into ${store} (a DSM snapshot first is recommended)."
   # The copy has its own name until it is complete, and the next run goes on with it.
@@ -243,7 +245,7 @@ migrate_prefix() {
   # Now the copy must be on the disk: after a power cut, the rename below can be there and
   # the content of the new files not.
   run sync
-  # The prefix is a plain directory (we refused above if it were a mount). Move it aside; it
+  # The prefix is a plain directory (refuse_hidden_data stops at a mount). Move it aside; it
   # stays HIDDEN beneath the bind mount restore.sh adds. With sudo, because the installer of
   # Homebrew leaves the folder around it to root.
   if ! run "$SB_SUDO" mv "$old" "$aside"; then
@@ -461,6 +463,7 @@ main() {
   parse_args "$@"
   preflight
   log "preflight passed."
+  refuse_hidden_data
   local state; state="$(detect_state)"
   log "state: $state"
 

@@ -118,7 +118,9 @@ sb_is_mounted() {
   # $1 path, $2 mounts file (default /proc/mounts). Returns 0 iff $1 is a mount
   # point (field 2) in that file. Uses /proc/mounts because DSM's busybox has no
   # `mountpoint`; bind mounts appear here too. Unreadable file -> "not mounted".
-  local path="${1:-}" mounts="${2:-/proc/mounts}"
+  local path="${1:-}" real mounts="${2:-/proc/mounts}"
   [ -n "$path" ] && [ -r "$mounts" ] || return 1
-  awk -v p="$path" '$2 == p { f = 1 } END { exit f ? 0 : 1 }' "$mounts"
+  # It lists real paths, and $1 can lead through a symlink, for example /home -> /volume1/homes.
+  real="$(cd "$path" 2>/dev/null && pwd -P)" || real="$path"
+  awk -v p="$path" -v r="$real" '$2 == p || $2 == r { f = 1 } END { exit f ? 0 : 1 }' "$mounts"
 }
