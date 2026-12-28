@@ -226,6 +226,26 @@ SH
   [[ "$output" == *"mount -o bind '$SB_PREFIX_STORE' $SB_PREFIX_MOUNT"* ]]
 }
 
+@test "install.sh --dry-run previews each root step, without sudo and without a change" {
+  _full_sandbox_env
+  printf "#!/bin/sh\ntouch %s/sudo-was-called\n" "$SANDBOX" > "$SB_SUDO"
+  echo ORIGINAL > "$SB_OSRELEASE"; echo BROKEN > "$SB_LDD"
+  local before; before="$(ls "$SANDBOX")"
+  run bash "$SB_ROOT/install.sh" --dry-run --yes
+  [ "$status" -eq 0 ]
+  local step
+  for step in "mkdir -p $SB_PREFIX_MOUNT" "$SB_MOUNT -o bind $SB_PREFIX_STORE $SB_PREFIX_MOUNT" \
+    "chown $(id -un):$(id -gn) $SB_PREFIX_MOUNT" "chown $(id -un):$(id -gn) $SB_PREFIX_STORE" \
+    "cp -a $SB_LDD $SB_LDD.synobrew.bak-" "write shim -> $SB_LDD" \
+    "cp -a $SB_OSRELEASE $SB_OSRELEASE.synobrew.bak-" "write shim -> $SB_OSRELEASE"; do
+    [[ "$output" == *"[dry-run] $step"* ]]
+  done
+  [[ "$output" != *"bind-mounted"* ]]            # a preview does not say that it did something
+  [[ "$output" != *"restore complete"* ]]
+  [ "$(ls "$SANDBOX")" = "$before" ]
+  [ "$(cat "$SB_LDD" "$SB_OSRELEASE")" = "$(printf "BROKEN\nORIGINAL")" ]
+}
+
 @test "fresh install (real, sandboxed) installs via the stub + writes persistence + shellenv" {
   _full_sandbox_env
   run bash "$SB_ROOT/install.sh" --yes

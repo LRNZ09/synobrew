@@ -43,7 +43,7 @@ ensure_mount() {
     log "already mounted: $SB_PREFIX_MOUNT"
   else
     run "$SB_MOUNT" -o bind "$SB_PREFIX_STORE" "$SB_PREFIX_MOUNT"
-    log "bind-mounted $SB_PREFIX_STORE -> $SB_PREFIX_MOUNT"
+    $DRY_RUN || log "bind-mounted $SB_PREFIX_STORE -> $SB_PREFIX_MOUNT"
   fi
   run chown "$SB_OWNER" "$SB_PREFIX_MOUNT"
   # The store must be user-owned too — brew owns its prefix.
@@ -108,6 +108,6 @@ main() {
   ensure_mount
   ensure_ldd
   ensure_osrelease
-  log "restore complete"
+  $DRY_RUN || log "restore complete"
 }
 main
