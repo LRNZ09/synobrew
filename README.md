@@ -88,6 +88,8 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
   Stop your services first. The move stops when it finds a program that can still write in
   the old copy, for example a database, and names it. It cannot see a program that opens
   its file only for a moment. After a move that stopped or failed, run `./install.sh` again.
+- **Another disk, share or a damaged Homebrew at the prefix** → stops before any change and
+  tells you what to do, because the mount of synobrew would hide it.
 - **Homebrew at a different prefix** → left untouched (bottles are path-specific);
   the installer offers a fresh standard-prefix install alongside it.
 

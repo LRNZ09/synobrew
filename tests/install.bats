@@ -469,19 +469,76 @@ SH
   [[ "$output" == *"already exists"* ]]
 }
 
-@test "migrate refuses (before copying) when a foreign filesystem is mounted at the prefix" {
+@test "install.sh stops before any change when a mount that is not its own is at the prefix, with or without a brew" {
   _full_sandbox_env
-  # brew at the sandbox prefix -> foreign-backing; a /proc/mounts that lists the
-  # prefix itself as an active (foreign) mount must make synobrew refuse rather
-  # than auto-unmount an unknown mount.
-  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/bin"
-  printf '#!/bin/sh\necho brew\n' > "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
-  chmod +x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew"
-  printf 'somedev %s ext4 rw 0 0\n' "$SB_PREFIX_MOUNT" > "$SANDBOX/proc-mounts"
+  mkdir -p "$SB_PREFIX_MOUNT"; echo photo > "$SB_PREFIX_MOUNT/data"
+  echo "/dev/x $SB_PREFIX_MOUNT ext4 rw 0 0" > "$SB_PROC_MOUNTS"
+  local brew before
+  for brew in without with; do
+    [ "$brew" = without ] || _old_prefix
+    before="$(ls -AR "$SANDBOX")"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"foreign filesystem is mounted at $SB_PREFIX_MOUNT;"* ]]
+    [ "$(ls -AR "$SANDBOX")" = "$before" ]   # no sudo.log and no mount.log either
+  done
+}
+
+@test "install.sh finds the foreign mount also when /home is a symlink, with a space in the real path" {
+  _full_sandbox_env
+  mkdir -p "$SANDBOX/volume1/my homes/linuxbrew"; ln -s "volume1/my homes" "$SANDBOX/home-link"
+  export SB_PREFIX_MOUNT="$SANDBOX/home-link/linuxbrew"
+  local real; real="$(cd "$SB_PREFIX_MOUNT" && pwd -P)"
+  printf '/dev/x %s ext4 rw 0 0\n' "${real/ /\\040}" > "$SB_PROC_MOUNTS"   # /proc/mounts has the real path, and writes a space as \040
   run bash "$SB_ROOT/install.sh" --yes
   [ "$status" -eq 1 ]
   [[ "$output" == *"foreign filesystem is mounted at"* ]]
-  [ ! -e "$SB_PREFIX_STORE/.linuxbrew" ]   # refused before any copy
+  [ ! -e "$SANDBOX/sudo.log" ]
+}
+
+@test "install.sh goes on when its own store is mounted, also after a first install that stopped early" {
+  _full_sandbox_env
+  export SB_PREFIX_STORE="$SB_PREFIX_MOUNT"   # a bind mount makes both paths the same folder
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew/Homebrew"
+  echo "/dev/x $SB_PREFIX_MOUNT ext4 rw 0 0" > "$SB_PROC_MOUNTS"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
+}
+
+@test "install.sh stops before any change when a damaged Homebrew is at the prefix" {
+  _full_sandbox_env
+  local old="$SB_PREFIX_MOUNT/.linuxbrew" damage before
+  for damage in 'rm "$old/bin/brew"' 'chmod -x "$old/bin/brew"' 'mv "$old" "$SANDBOX/other-disk"; ln -s not-mounted "$old"'; do
+    [ -L "$old" ] || _old_prefix
+    eval "$damage"
+    before="$(ls -lAR "$SANDBOX")"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$old/bin/brew is missing or cannot run"* ]]
+    [ "$(ls -lAR "$SANDBOX")" = "$before" ]   # no sudo.log and no mount.log either
+  done
+}
+
+@test "install.sh goes on when the folder .linuxbrew is empty" {
+  _full_sandbox_env
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+}
+
+@test "install.sh stops before any change when it cannot look into the prefix" {
+  _full_sandbox_env
+  mkdir -p "$SB_PREFIX_MOUNT"; echo photo > "$SB_PREFIX_MOUNT/data"
+  local mode
+  for mode in 000 100 400; do   # closed, no list, no way in
+    chmod "$mode" "$SB_PREFIX_MOUNT"
+    run bash "$SB_ROOT/install.sh" --yes
+    chmod 755 "$SB_PREFIX_MOUNT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"cannot look into $SB_PREFIX_MOUNT"* ]]
+    [ ! -e "$SANDBOX/sudo.log" ]
+  done
 }
 
 @test "migrate proceeds when the PARENT is mounted but the prefix itself is not (normal DSM)" {

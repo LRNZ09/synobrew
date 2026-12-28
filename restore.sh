@@ -36,10 +36,7 @@ ensure_mount() {
   # equality (a bind mount makes the two paths the same directory), NOT `mountpoint`,
   # which is unreliable/absent on DSM's busybox userland and can't see bind mounts
   # there — so a re-run would otherwise stack a duplicate mount every time.
-  local mount_di store_di
-  mount_di="$(sb_dev_inode "$SB_PREFIX_MOUNT")"
-  store_di="$(sb_dev_inode "$SB_PREFIX_STORE")"
-  if [ -n "$mount_di" ] && [ "$mount_di" = "$store_di" ]; then
+  if sb_same_dir "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"; then
     log "already mounted: $SB_PREFIX_MOUNT"
   else
     run "$SB_MOUNT" -o bind "$SB_PREFIX_STORE" "$SB_PREFIX_MOUNT"
