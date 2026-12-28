@@ -232,6 +232,21 @@ SH
   [ -d "$SB_PREFIX_STORE" ]                  # store created (and chowned user-owned)
   grep -q 'brew shellenv' "$SB_HOME/.profile"
   grep -q 'HOMEBREW_TEMP' "$SB_HOME/.profile"
+  [[ "$output" == *"You have this task already? Its command must start with \"mkdir\"."* ]]
+}
+
+@test "the printed boot command mounts the store when the complete line is pasted" {
+  _full_sandbox_env
+  export SB_PREFIX_STORE="$SANDBOX/homes of users/store"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+  local line; line="$(grep 'mount -o bind' <<< "$output")"
+  # After a restart the mount is gone. The Task Scheduler then runs what the user pasted.
+  rm -r "$SB_PREFIX_MOUNT"; mkdir "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s|" "$@" > "%s"\n' "$SANDBOX/args" > "$SANDBOX/bin/mount"; chmod +x "$SANDBOX/bin/mount"
+  PATH="$SANDBOX/bin:$PATH" sh -c "$line"
+  [ "$(cat "$SANDBOX/args")" = "-o|bind|$(cd "$SB_PREFIX_STORE" && pwd -P)|$SB_PREFIX_MOUNT|" ]
+  [ -d "$SB_PREFIX_MOUNT" ]
 }
 
 @test "fresh install aborts (no silent success) if the Homebrew installer fetch fails" {
