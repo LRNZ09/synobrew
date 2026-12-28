@@ -26,6 +26,11 @@ setup() {
 
 teardown() { rm -rf "$SANDBOX"; }
 
+@test "install.sh starts in a fresh clone, as the README says" {
+  run "$SB_ROOT/install.sh" --help
+  [ "$status" -eq 0 ]
+}
+
 @test "install.sh --help exits 0 and prints usage" {
   run bash "$SB_ROOT/install.sh" --help
   [ "$status" -eq 0 ]
