@@ -583,8 +583,8 @@ SH
   _old_prefix
   export SB_PROC=/proc
   local old="$SB_PREFIX_MOUNT/.linuxbrew" pid
-  echo text > "$old/read"; cp "$(command -v sleep)" "$old/bin/fish"
-  ( cd /; exec "$old/bin/fish" 60 7< "$old/read" 3>&- ) & pid=$!
+  echo text > "$old/read"; mkfifo "$SANDBOX/fifo"; cp "$BASH" "$old/bin/fish"   # not sleep: on Ubuntu 26.04 it needs its own name
+  ( cd /; exec "$old/bin/fish" -c 'read -r -t 60 <> "$0"' "$SANDBOX/fifo" 7< "$old/read" 3>&- ) & pid=$!
   run bash "$SB_ROOT/install.sh" --yes
   kill "$pid"
   [ "$status" -eq 0 ]
