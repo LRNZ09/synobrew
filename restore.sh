@@ -56,27 +56,29 @@ is_shim() { grep -qs '^# synobrew .* shim' "$1"; }
 write_shim() {
   # $1 system file, $2 mode, the content on stdin. The rename replaces a symlink and does not
   # write to its target, and a write that fails leaves the old file complete.
-  if ! is_shim "$1" && { [ -e "$1" ] || [ -L "$1" ]; }; then
+  local new; new="$(cat)"
+  if is_shim "$1"; then
+    if [ "$(cat "$1")" = "$new" ]; then
+      run chmod "$2" "$1"; log "shim is up to date: $1"; return
+    fi
+  elif [ -e "$1" ] || [ -L "$1" ]; then
     local bak; bak="$(sb_bak_name "$1" "$(date +%s)")"
     run cp -a "$1" "$bak" || die "cannot back up $1 (not changed)."
     $DRY_RUN || log "backed up $1 -> $bak"
   fi
   if $DRY_RUN; then printf '[dry-run] write shim -> %s\n' "$1" >&2; return; fi
   local tmp="$1.synobrew.tmp.$$"
-  if ! { cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"; }; then
+  if ! { printf '%s\n' "$new" > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"; }; then
     rm -f "$tmp"; die "cannot write $1 (not changed)."
   fi
   log "wrote shim: $1"
 }
 
 ensure_ldd() {
-  if [ -x "$SB_LDD" ]; then
-    if is_shim "$SB_LDD"; then log "ldd shim already present: $SB_LDD"; return; fi
-    # An original that prints a version is all that Homebrew needs. No pipe here: grep -q
-    # closes it at the first match, and with pipefail the check then fails.
-    if [[ "$("$SB_LDD" --version 2>/dev/null)" =~ [0-9]+\.[0-9]+ ]]; then
-      log "keeping the original ldd: $SB_LDD"; return
-    fi
+  # An original that prints a version is all that Homebrew needs. No pipe here: grep -q
+  # closes it at the first match, and with pipefail the check then fails.
+  if ! is_shim "$SB_LDD" && [[ "$("$SB_LDD" --version 2>/dev/null)" =~ [0-9]+\.[0-9]+ ]]; then
+    log "keeping the original ldd: $SB_LDD"; return
   fi
   write_shim "$SB_LDD" 755 <<EOF
 #!/bin/sh
@@ -88,7 +90,6 @@ EOF
 }
 
 ensure_osrelease() {
-  if is_shim "$SB_OSRELEASE"; then log "os-release shim already present: $SB_OSRELEASE"; return; fi
   local pv
   # shellcheck source=/dev/null
   pv="$( . "$SB_DSM_VERSION_FILE" 2>/dev/null; echo "${productversion:-7}" )"

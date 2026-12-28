@@ -73,11 +73,24 @@ teardown() { rm -rf "$SANDBOX"; }
   [ ! -f "$SANDBOX/mount.log" ]               # the mount stub was never invoked
 }
 
-@test "restore.sh is idempotent (second run keeps the shim)" {
+@test "restore.sh does not write a shim that is up to date" {
   bash "$SB_ROOT/restore.sh"
+  local before; before="$(ls -i "$SB_LDD" "$SB_OSRELEASE")"
   run bash "$SB_ROOT/restore.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ldd shim already present"* ]]
+  [[ "$output" == *"up to date: $SB_LDD"*"up to date: $SB_OSRELEASE"* ]]
+  [ "$(ls -i "$SB_LDD" "$SB_OSRELEASE")" = "$before" ]   # the same files, not new ones
+}
+
+@test "restore.sh refreshes an outdated shim and makes no backup of it" {
+  printf "#!/bin/sh\n# synobrew ldd shim — an older version\necho old\n" > "$SB_LDD"; chmod +x "$SB_LDD"
+  bash "$SB_ROOT/restore.sh"
+  "$SB_LDD" --version | grep "synobrew shim) 2.36"
+  printf "productversion=\"7.3\"\n" > "$SB_DSM_VERSION_FILE"; chmod 644 "$SB_LDD"   # a DSM update
+  bash "$SB_ROOT/restore.sh"
+  grep "PRETTY_NAME=\"Synology DSM 7.3\"" "$SB_OSRELEASE"
+  [ -x "$SB_LDD" ]
+  [ -z "$(ls "$SANDBOX" | grep "synobrew\.bak-")" ]
 }
 
 @test "restore.sh keeps an original ldd that prints a version, and makes no backup" {
