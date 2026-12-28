@@ -505,6 +505,27 @@ SH
   [ -x "$SB_PREFIX_MOUNT/.linuxbrew/bin/brew" ]
 }
 
+@test "install.sh stops before any change when a damaged Homebrew is at the prefix" {
+  _full_sandbox_env
+  local old="$SB_PREFIX_MOUNT/.linuxbrew" damage before
+  for damage in 'rm "$old/bin/brew"' 'chmod -x "$old/bin/brew"' 'mv "$old" "$SANDBOX/other-disk"; ln -s not-mounted "$old"'; do
+    [ -L "$old" ] || _old_prefix
+    eval "$damage"
+    before="$(ls -lAR "$SANDBOX")"
+    run bash "$SB_ROOT/install.sh" --yes
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"$old/bin/brew is missing or cannot run"* ]]
+    [ "$(ls -lAR "$SANDBOX")" = "$before" ]   # no sudo.log and no mount.log either
+  done
+}
+
+@test "install.sh goes on when the folder .linuxbrew is empty" {
+  _full_sandbox_env
+  mkdir -p "$SB_PREFIX_MOUNT/.linuxbrew"
+  run bash "$SB_ROOT/install.sh" --yes
+  [ "$status" -eq 0 ]
+}
+
 @test "migrate proceeds when the PARENT is mounted but the prefix itself is not (normal DSM)" {
   _full_sandbox_env
   # Regression for the DSM reality: /home is itself a mount. A mounted parent must

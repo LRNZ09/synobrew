@@ -140,12 +140,16 @@ refuse_hidden_data() {
   # /proc/mounts because DSM's busybox ships no `mountpoint`. NOTE: a mounted PARENT (e.g.
   # /home) is normal on DSM and is deliberately NOT treated as an error.
   if sb_same_dir "$SB_PREFIX_MOUNT" "$SB_PREFIX_STORE"; then return; fi
-  local dir
-  for dir in "$SB_PREFIX_MOUNT" "${SB_PREFIX_MOUNT}/.linuxbrew"; do
+  local dir old="${SB_PREFIX_MOUNT}/.linuxbrew"
+  for dir in "$SB_PREFIX_MOUNT" "$old"; do
     if sb_is_mounted "$dir" "$SB_PROC_MOUNTS"; then
       die "a foreign filesystem is mounted at ${dir}; synobrew will not unmount an unknown mount for you. Unmount it manually (sudo umount ${dir}; your data stays at its source) and re-run."
     fi
   done
+  # A folder that ls cannot read counts as full. A .linuxbrew can also be a link to a disk that is gone.
+  if { [ -e "$old" ] || [ -L "$old" ]; } && [ ! -x "${old}/bin/brew" ] && [ -n "$(ls -A "$old" 2>&1)" ]; then
+    die "${old} is there, but ${old}/bin/brew is missing or cannot run. synobrew would hide what is in it. Repair that Homebrew, or move it aside (sudo mv ${old} ${old}.old), and re-run."
+  fi
 }
 
 detect_state() {
