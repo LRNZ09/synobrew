@@ -91,6 +91,10 @@ For the real check, run `brew doctor` yourself **in a fresh shell**.
 - **Another disk, share or a damaged Homebrew at the prefix** → stops before any change and
   tells you what to do, because the mount of synobrew would hide it. For other files in that
   folder, you get a warning before the question to proceed.
+- **Your login ends at once after a re-run of an older version** → a line such as `exec fish`
+  stands above the synobrew block, where `fish` is not on the `PATH` yet. An update does not move
+  that line. Connect with `ssh -t <you>@<nas> sh`, which does not read `~/.profile`. Move the
+  line below `# synobrew end`, then log in again.
 - **Homebrew at a different prefix** → left untouched (bottles are path-specific);
   the installer offers a fresh standard-prefix install alongside it.
 
